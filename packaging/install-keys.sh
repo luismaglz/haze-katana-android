@@ -17,6 +17,8 @@ fi
 install -Dm755 "$bin" "$HOME/.local/bin/haze-keys"
 install -Dm644 "$here/haze-keys.svg" "$data/icons/hicolor/scalable/apps/haze-keys.svg"
 install -Dm644 "$here/haze-keys.desktop" "$data/applications/haze-keys.desktop"
+# the full path: a launcher does not always have ~/.local/bin in its PATH
+sed -i "s|^Exec=haze-keys|Exec=$HOME/.local/bin/haze-keys|" "$data/applications/haze-keys.desktop"
 gtk-update-icon-cache -qtf "$data/icons/hicolor" 2>/dev/null || true
 update-desktop-database -q "$data/applications" 2>/dev/null || true
 echo "Haze Keys zainstalowany: ~/.local/bin/haze-keys"
