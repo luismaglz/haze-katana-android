@@ -293,23 +293,29 @@ Cele do sprawdzenia, nie wyniki pomiarów:
 
 ## Pierwszy krok
 
-`psr-core`: gotowe (24 grudnia 2026). Pliki MIDI, tryby słuchania, czekania i grania razem, ocena gry, trener tempa, podział na ręce i lista 820 brzmień. Bez scen i palcowania. Nie sprawdzone z klawiszami.
+`psr-core`: gotowe (24 grudnia 2026). Pliki MIDI, tryby słuchania, czekania i grania razem, ocena gry, trener tempa, podział na ręce i lista 820 brzmień. Od 25 grudnia także nazwy akordów (`chord.rs`) i proponowane palce (`fingers.rs`). Nie sprawdzone z klawiszami.
 
-Podział na ręce: plik z dwiema ścieżkami dzielimy po ścieżkach. Jedną ścieżkę dzielimy po wysokości nut, więc zdarzają się błędy: co najmniej 192 z 203 nut Menueta G-dur trafia do właściwej ręki, w utworach losowych średnio 92–100%. Okno musi pozwalać zamienić rękę ręcznie.
+Podział na ręce: plik z dwiema ścieżkami dzielimy po ścieżkach. Jedną ścieżkę dzielimy po wysokości nut, więc zdarzają się błędy: co najmniej 192 z 203 nut Menueta G-dur trafia do właściwej ręki, w utworach losowych średnio 92–100%. Rękę dla nuty można zamienić w oknie Nauki („Zmień ręce”).
 
-`haze-keys`: pierwsza wersja okna działa (24 grudnia 2026). Strony:
+`haze-keys`: druga wersja okna działa (25 grudnia 2026). Strony:
 
-- Graj: 71 gotowych zestawów i 820 brzmień z ulubionymi, do trzech warstw (główne, dual, lewa ręka) z oktawą, granicą podziału i 8 gałkami na warstwę, własne zestawy, 13 rytmów z metronomem, nagrywanie do pliku MIDI, transpozycja.
+- Graj: 71 gotowych zestawów i 820 brzmień z ulubionymi, do trzech warstw (główne, dual, lewa ręka) z oktawą, granicą podziału i 8 gałkami na warstwę, własne zestawy, 13 rytmów z metronomem, nagrywanie do pliku MIDI i WAV, zachowanie ostatnich minut gry, looper MIDI, cofanie, porównanie A/B, nazwa granego akordu, gałki panelu, transpozycja.
+- Sceny: zestawy brzmień ułożone w listy na występ, zmiana klawiaturą komputera lub pedałem.
+- Ćwiczenia: gamy, pasaże, akordy z przewrotami i kadencje w 12 tonacjach, zagadki ze słuchu i z nut, dziennik.
 - Utwory: 35 wbudowanych w pięciu grupach i własne pliki MIDI. „Lulajże, Jezuniu” i „Wśród nocnej ciszy” pochodzą z zapisu ABC, reszta nowych melodii jest spisana z pamięci i nieodsłuchana. Usunięty własny utwór trafia do `songs/kosz`.
-- Nauka: kroki po 4 takty (prawa, lewa, obie ręce).
+- Nauka: kroki po 4 takty (prawa, lewa, obie ręce), powrót najsłabszych taktów po przerwie, ocena równości, spóźnień i dynamiki, podpowiadane palce.
 - Ustawienia: jedna tabela w `settings.rs`, strona rysuje się z niej sama.
 
  Pliki wyglądu Haze są na razie brane po ścieżce z `crates/katana-studio/ui`, więc zmiana tych plików zmienia też Haze Keys. Wspólne `haze-ui` czeka na zamknięcie `studio-chain`.
 
 Zmierzone na PSR-E473 przez nagranie dźwięku z USB: odliczanie, granie piosenki, brzmienie z trzech warstw, tryb czekania z klawiszami z ekranu, perkusja i każdy z 71 zestawów (test `every_ready_sound`, najcichszy −30 dB, najgłośniejszy −13 dB). Działają też CC73 (atak), CC72 (zanik) i RPN 1 (strojenie). Nuta wysłana tuż po wyłączeniu Local Control przepada, po 10 ms już gra, więc aplikacja czeka 30 ms. Rodzaj pogłosu i chorusu (XG SysEx) nie był mierzony. Test: `cargo test -p haze-keys -- --ignored on_the_real_keyboard` (gra na głos).
 
+Słuchanie na komputerze: dźwięk z USB Yamahy idzie na domyślne wyjście systemu, więc słuchawki wybiera się w mikserze systemu, a gałkę VOLUME na Yamasze skręca do zera. Zmierzone na PSR-E473: nuta C4 wychodzi na wyjściu komputera, 0 zgubionych ramek w 20 s, około 1,6% jednego rdzenia. Opóźnienie 14,9 ms jest obliczone z buforów, nie zmierzone. Test: `cargo test --release -p haze-keys -- --ignored the_real_sound`.
+
 Koszt: 40–45 MB RSS, 0% CPU w spoczynku. Klatka w trakcie piosenki: mediana 1,5 ms przy 1360x860 i 2,5 ms przy 1904x1030 (`haze-keys --png plik.png --scene play --bench`).
 
-Do sprawdzenia: nauka z klawiszami naciskanymi na Yamasze oraz wybór brzmienia, gdy na Yamasze gra styl. W jednej próbie z grającym stylem instrument całkiem ucichł, dopóki aplikacja trzymała wybrane brzmienie.
+Do sprawdzenia: nauka z klawiszami naciskanymi na Yamasze, gałki panelu, looper i pedał na instrumencie, wybór pliku w Windows i macOS oraz wybór brzmienia, gdy na Yamasze gra styl. W jednej próbie z grającym stylem instrument całkiem ucichł, dopóki aplikacja trzymała wybrane brzmienie.
 
-Następne: poprawki po pierwszej lekcji, zamiana ręki dla nuty, nagrywanie i ćwiczenie, sceny.
+Instalacja: `packaging/install-keys.sh`. Wygląd okna pilnuje test `golden`.
+
+Następne: poprawki po pierwszej lekcji, odsłuchanie melodii spisanych z pamięci, zapis nutowy w lekcji, aktualizacje, wspólne `haze-ui`, współpraca z Haze.

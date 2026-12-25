@@ -1,8 +1,8 @@
 //! Songs cut into steps a beginner can take, and what has been learnt so far.
 
 use crate::lang::t;
-use crate::{disk, songs};
-use psr_core::{Hand, Mode, Note, Part, Report, Setup, Song};
+use crate::{diary, disk, songs};
+use psr_core::{fingers, Hand, Mode, Note, Part, Report, Setup, Song};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -12,10 +12,14 @@ use std::sync::Arc;
 pub const POOR: u32 = 60;
 /// Tempo in percent of the written one.
 pub const TEMPO: (u32, u32) = (30, 120);
+/// A bar below this many percent comes back the next day.
+const WEAK: u32 = 85;
 /// Bars learnt at once.
 const CHUNK: usize = 4;
 /// The group after the built-in ones.
 pub const OWN: usize = songs::GROUPS.len();
+/// The group of an exercise made to order; it is not among the songs.
+pub const DRILL: usize = OWN + 1;
 /// Removed songs go to this folder beside the others.
 pub const BIN: &str = "trash";
 /// A MIDI file bigger than this is not a song for the keys.
@@ -29,6 +33,8 @@ pub struct Step {
     pub part: Part,
     /// the last step: the song from start to end
     pub whole: bool,
+    /// one bar that went badly the last time
+    pub review: bool,
 }
 
 pub struct Lesson {
@@ -42,7 +48,10 @@ pub struct Lesson {
     pub group: usize,
     pub song: Arc<Song>,
     pub steps: Vec<Step>,
-    fingers: &'static [(Hand, u8, u8)],
+    /// written down by a person: for every note with this key
+    fixed: &'static [(Hand, u8, u8)],
+    /// suggested, one for each note
+    fingers: Vec<Option<u8>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -51,14 +60,22 @@ pub struct Learnt {
     pub done: BTreeSet<usize>,
     /// best percent of each bar
     pub bars: BTreeMap<usize, u32>,
+    /// percent of each bar the last time
+    pub last: BTreeMap<usize, u32>,
+    /// when that was, see [`crate::diary::today`]
+    pub day: u32,
     /// tempo of each step, when changed
     pub tempo: BTreeMap<usize, u32>,
 }
+
+pub type Swapped = BTreeSet<(u32, u8)>;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Progress {
     songs: HashMap<String, Learnt>,
+    /// notes given to the other hand: (thousandth of a second, key)
+    hands: HashMap<String, Swapped>,
     pub last: Option<String>,
     #[serde(skip)]
     path: Option<PathBuf>,
@@ -90,25 +107,69 @@ impl Progress {
         l.tempo.insert(step, percent.clamp(TEMPO.0, TEMPO.1));
     }
 
+    /// Give the notes the player chose to the other hand.
+    pub fn arrange(&self, l: &mut Lesson) {
+        if let Some(s) = self.hands.get(&l.id) {
+            l.swap(s);
+        }
+    }
+
+    /// Give one note of the lesson to the other hand. What was learnt stays with its step.
+    pub fn swap(&mut self, l: &mut Lesson, note: usize) {
+        let Some(n) = l.song.notes.get(note) else {
+            return;
+        };
+        let mark = mark(n);
+        let set = self.hands.entry(l.id.clone()).or_default();
+        if !set.remove(&mark) {
+            set.insert(mark);
+        }
+        let old = l.steps.clone();
+        l.swap(&[mark].into());
+        if let Some(k) = self.songs.get_mut(&l.id) {
+            let now = |i: &usize| l.steps.iter().position(|s| old.get(*i) == Some(s));
+            k.done = k.done.iter().filter_map(now).collect();
+            let tempo = std::mem::take(&mut k.tempo);
+            k.tempo = tempo
+                .iter()
+                .filter_map(|(i, t)| Some((now(i)?, *t)))
+                .collect();
+        }
+    }
+
+    /// The bar that went worst the last time, when it is worth another try.
+    pub fn weakest(&self, id: &str) -> Option<usize> {
+        let l = self.songs.get(id)?;
+        let bars = l.last.iter().filter(|(_, p)| **p < WEAK);
+        bars.min_by_key(|(_, p)| **p).map(|(b, _)| *b)
+    }
+
     /// Returns whether the step is learnt with this pass: at least `good` percent.
-    pub fn pass(&mut self, id: &str, step: usize, r: &Report, good: u32) -> bool {
+    pub fn pass(&mut self, id: &str, step: Option<usize>, r: &Report, good: u32) -> bool {
         let l = self.songs.entry(id.into()).or_default();
         for (bar, t) in &r.bars {
             if let Some(p) = t.percent() {
                 let best = l.bars.entry(*bar).or_default();
                 *best = p.max(*best);
+                l.last.insert(*bar, p);
             }
         }
         let good = r.total.percent().is_some_and(|p| p >= good);
-        if good {
+        l.day = diary::today();
+        if let Some(step) = step.filter(|_| good) {
             l.done.insert(step);
         }
         good
     }
 }
 
+/// How a note is found again when the file is read the next time.
+fn mark(n: &Note) -> (u32, u8) {
+    ((n.start * 1000.0).round() as u32, n.key)
+}
+
 impl Lesson {
-    fn new(id: &str, title: &str, author: &str, level: u8, song: Song) -> Lesson {
+    pub fn new(id: &str, title: &str, author: &str, level: u8, song: Song) -> Lesson {
         Lesson {
             id: id.into(),
             title: title.into(),
@@ -116,8 +177,9 @@ impl Lesson {
             level,
             group: OWN,
             steps: steps(&song),
+            fixed: &[],
+            fingers: fingers::suggest(&song.notes),
             song: Arc::new(song),
-            fingers: &[],
         }
     }
 
@@ -141,9 +203,43 @@ impl Lesson {
         }
     }
 
-    pub fn finger(&self, hand: Hand, key: u8) -> Option<u8> {
-        let f = self.fingers.iter().find(|f| (f.0, f.1) == (hand, key));
-        f.map(|f| f.2)
+    fn swap(&mut self, which: &Swapped) {
+        let song = Arc::make_mut(&mut self.song);
+        for n in song.notes.iter_mut().filter(|n| which.contains(&mark(n))) {
+            n.hand = match n.hand {
+                Hand::Left => Hand::Right,
+                Hand::Right => Hand::Left,
+            };
+        }
+        self.steps = steps(song);
+        self.fingers = fingers::suggest(&song.notes);
+    }
+
+    /// Put the bar that went badly after the other steps, instead of the one there was.
+    pub fn review(&mut self, bar: Option<usize>) {
+        self.steps.retain(|s| !s.review);
+        self.steps.extend(bar.map(|b| Step {
+            from: b,
+            to: b,
+            part: Part::Both,
+            whole: false,
+            review: true,
+        }));
+    }
+
+    /// Steps to be learnt.
+    pub fn count(&self) -> usize {
+        self.steps.iter().filter(|s| !s.review).count()
+    }
+
+    pub fn finger(&self, n: &Note) -> Option<u8> {
+        let f = self.fixed.iter().find(|f| (f.0, f.1) == (n.hand, n.key));
+        if let Some(f) = f {
+            return Some(f.2);
+        }
+        let notes = &self.song.notes;
+        let i = notes.partition_point(|o| (o.start, o.key) < (n.start, n.key));
+        self.fingers.get(i).copied().flatten()
     }
 
     /// Beats a minute at the written tempo where `step` starts.
@@ -152,9 +248,8 @@ impl Lesson {
     }
 
     pub fn first_open(&self, l: &Learnt) -> usize {
-        (0..self.steps.len())
-            .find(|i| !l.done.contains(i))
-            .unwrap_or(self.steps.len() - 1)
+        let all = self.count();
+        (0..all).find(|i| !l.done.contains(i)).unwrap_or(all - 1)
     }
 }
 
@@ -179,6 +274,7 @@ fn steps(song: &Song) -> Vec<Step> {
                 to,
                 part,
                 whole: false,
+                review: false,
             })
         };
         if r {
@@ -197,6 +293,7 @@ fn steps(song: &Song) -> Vec<Step> {
             to: last,
             part: Part::Both,
             whole: true,
+            review: false,
         });
     }
     out
@@ -224,7 +321,7 @@ pub fn built_in() -> Vec<Lesson> {
     };
     let mut out = vec![Lesson {
         // five keys, five fingers, the hand never moves
-        fingers: &[
+        fixed: &[
             (R, 60, 1),
             (R, 62, 2),
             (R, 64, 3),
@@ -315,16 +412,20 @@ pub fn add(dir: &Path, file: &Path) -> Result<Lesson, String> {
     read(&to)
 }
 
-/// Keep a recording among the player's songs, under the first free name.
-pub fn keep(dir: &Path, notes: &[Note], beats: u8, bpm: f64) -> Result<Lesson, String> {
+/// The first free name for a recording among the player's songs; its sound has the same one.
+pub fn free(dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = (1..)
         .map(|i| dir.join(format!("{} {i}.mid", t("Recording"))))
-        .find(|p| !p.exists())
-        .ok_or("no free name left")?;
+        .find(|p| !p.exists() && !p.with_extension("wav").exists());
+    Ok(path.ok_or("no free name left")?)
+}
+
+/// Keep a recording in this file.
+pub fn keep(path: &Path, notes: &[Note], beats: u8, bpm: f64) -> Result<Lesson, String> {
     let bytes = Song::to_midi(notes, beats, bpm);
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    read(&path)
+    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+    read(path)
 }
 
 /// Move one of the player's songs to the [`BIN`] folder beside it.
@@ -341,6 +442,11 @@ pub fn discard(dir: &Path, id: &str) -> Result<(), String> {
         })
         .find(|p| !p.exists())
         .ok_or("no free name left")?;
+    // the sound goes with its notes
+    let sound = dir.join(name).with_extension("wav");
+    if sound.exists() {
+        let _ = std::fs::rename(sound, to.with_extension("wav"));
+    }
     std::fs::rename(dir.join(name), to).map_err(|e| e.to_string())
 }
 
@@ -373,7 +479,7 @@ mod tests {
                 });
                 let r = pass.unwrap_or_else(|| panic!("{} {i}: never ends", l.title));
                 assert_eq!(r.total.percent(), Some(100), "{} {i}", l.title);
-                assert!(progress.pass(&l.id, i, r, 90));
+                assert!(progress.pass(&l.id, Some(i), r, 90));
             }
             let learnt = progress.of(&l.id);
             assert_eq!(learnt.done.len(), l.steps.len());
@@ -400,8 +506,13 @@ mod tests {
         let songs = built_in();
         let ode = songs.iter().find(|l| l.id == "ode").unwrap();
         let notes = &ode.song.notes;
-        let a = keep(&dir, notes, 4, 100.0).unwrap();
-        let b = keep(&dir, notes, 4, 100.0).unwrap();
+        let a = keep(&free(&dir).unwrap(), notes, 4, 100.0).unwrap();
+        // the sound of another one is already there
+        std::fs::write(dir.join("Recording 2.wav"), "").unwrap();
+        assert!(free(&dir).unwrap().ends_with("Recording 3.mid"));
+        std::fs::remove_file(dir.join("Recording 2.wav")).unwrap();
+        std::fs::write(dir.join("Recording 1.wav"), "").unwrap();
+        let b = keep(&free(&dir).unwrap(), notes, 4, 100.0).unwrap();
         assert_eq!(
             (a.title.as_str(), b.title.as_str()),
             ("Recording 1", "Recording 2")
@@ -411,8 +522,62 @@ mod tests {
         discard(&dir, &a.id).unwrap();
         assert_eq!(own(&dir).len(), 1);
         assert!(dir.join("trash/Recording 1.mid").exists());
+        assert!(dir.join("trash/Recording 1.wav").exists());
         assert!(discard(&dir, "ode").is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_note_changes_hands_and_what_was_learnt_stays_with_its_step() {
+        let ode = || built_in().into_iter().find(|l| l.id == "ode").unwrap();
+        let mut l = ode();
+        let mut p = Progress::default();
+        // right 1-4, left 1-4, both 1-4, right 5-8 ...
+        assert_eq!(l.steps[4].part, Part::One(Hand::Left));
+        let k = p.songs.entry("ode".into()).or_default();
+        k.done = [0, 3].into();
+        k.tempo.insert(3, 90);
+        // the only two notes of the left hand in the first four bars... all of them
+        let first: Vec<usize> = (0..l.song.notes.len())
+            .filter(|i| l.song.notes[*i].hand == Hand::Left)
+            .filter(|i| l.song.bar_at(l.song.notes[*i].start) < 4)
+            .collect();
+        for i in &first {
+            p.swap(&mut l, *i);
+        }
+        assert_eq!(l.steps[1].from, 4, "nothing is left for the left hand");
+        let now = p.of("ode");
+        assert_eq!(now.done, [0, 1].into());
+        assert_eq!(p.tempo("ode", 1, 50), 90);
+        // the same after a restart
+        let mut again = ode();
+        p.arrange(&mut again);
+        assert_eq!(again.steps, l.steps);
+        // and back
+        p.swap(&mut l, first[0]);
+        assert_eq!(l.steps[1].part, Part::One(Hand::Left));
+    }
+
+    #[test]
+    fn the_weakest_bar_comes_back_until_it_goes_well() {
+        let mut l = built_in().remove(0);
+        let mut p = Progress::default();
+        let mut r = Report::default();
+        for (bar, wrong) in [(0, 0), (1, 5), (2, 2)] {
+            let t = r.bars.entry(bar).or_default();
+            (t.correct, t.wrong) = (5, wrong);
+        }
+        r.total.correct = 5;
+        p.pass(&l.id, Some(0), &r, 90);
+        assert_eq!(p.weakest(&l.id), Some(1));
+        let steps = l.count();
+        l.review(Some(1));
+        l.review(Some(1));
+        assert_eq!((l.count(), l.steps.len()), (steps, steps + 1));
+        r.bars.get_mut(&1).unwrap().wrong = 0;
+        p.pass(&l.id, None, &r, 90);
+        assert_eq!(p.weakest(&l.id), Some(2));
+        assert_eq!(p.of(&l.id).done, [0].into());
     }
 
     #[test]

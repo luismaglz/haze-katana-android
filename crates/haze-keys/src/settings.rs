@@ -50,11 +50,13 @@ const LEARN: &str = "Learn";
 const SONG: &str = "Playing with the app";
 const KEYS: &str = "Keys and tuning";
 const APP: &str = "App";
+const HEAR: &str = "Sound on the computer";
 
 #[rustfmt::skip]
 pub const ALL: &[Def] = &[
     d(LEARN, "names", "Note names", "On the falling notes and in the hint", Pick(&["C D E", "Do Re Mi", "Hidden"]), 0),
     d(LEARN, "hints", "Light up the next key", "Turn off to play from memory", Switch, 1),
+    d(LEARN, "fingers", "Show fingers", "A suggestion; a teacher may know better", Switch, 1),
     d(LEARN, "good", "Step passed from", "", Pick(&["70%", "80%", "90%", "100%"]), 2),
     d(LEARN, "first", "Tempo of a new step", "Percent of the song's tempo", Range(30, 100, 10, "%"), 60),
     d(LEARN, "loop", "Loop the step", "No result window after each pass", Switch, 0),
@@ -63,7 +65,7 @@ pub const ALL: &[Def] = &[
     d(LEARN, "view", "Notes shown ahead", "", Pick(&["Few", "Some", "Many"]), 1),
     d(SONG, "count", "Count-in", "Before the start in the In tempo mode", Pick(&["None", "1 bar", "2 bars"]), 1),
     d(SONG, "click", "Metronome in songs", "", Switch, 0),
-    d(SONG, "hand", "Voice", "Plays the other hand", Pick(&["Piano", "E-piano", "Organ", "Strings", "Music box"]), 0),
+    d(SONG, "hand", "Voice", "Of what the app plays. Your sound: the one chosen on Play", Pick(&["Piano", "E-piano", "Organ", "Strings", "Music box", "Your sound"]), 5),
     d(SONG, "hand_volume", "App volume", "", Range(0, 100, 5, "%"), 80),
     d(SONG, "click_volume", "Rhythm and metronome volume", "", Range(0, 100, 5, "%"), 80),
     d(KEYS, "touch", "Touch", "Light: loud with little force", Pick(&["Light", "Normal", "Heavy", "Fixed"]), 1),
@@ -71,6 +73,7 @@ pub const ALL: &[Def] = &[
     d(KEYS, "tune", "Tuning", "Pitch of the note A", Range(-50, 50, 5, "Hz"), 0),
     d(KEYS, "reverb", "Reverb type", "On the Yamaha too", Pick(&["No change", "Hall", "Room", "Stage", "Plate"]), 0),
     d(KEYS, "chorus", "Chorus type", "On the Yamaha too", Pick(&["No change", "Chorus", "Celeste", "Flanger"]), 0),
+    d(KEYS, "pedal_next", "Pedal calls the next scene", "Only on the Scenes page; there it does not hold notes", Switch, 0),
     d(APP, "lang", "Language", "", Pick(&["English", "Polski"]), 0),
     d(APP, "start", "Show at startup", "", Pick(&["Play", "Songs", "Learn"]), 2),
     d(APP, "taste", "Play a chord after choosing a sound", "", Switch, 1),
@@ -78,6 +81,9 @@ pub const ALL: &[Def] = &[
     d(APP, "panic", "Sound stuck?", "Silences all notes and gives the Yamaha its own sound back", Button("Silence all"), 0),
     d(APP, "folder", "Your songs and recordings", "MIDI files on disk", Button("Open folder"), 0),
     d(APP, "reset", "Default settings", "Progress, own sets and the language stay", Button("Restore"), 0),
+    d(HEAR, "phones", "The Yamaha in the headphones", "Through the computer; turn the Yamaha's VOLUME down to zero", Switch, 0),
+    d(HEAR, "phones_volume", "Volume on the computer", "", Range(0, 200, 10, "%"), 100),
+    d(HEAR, "record_sound", "Record the sound too", "A WAV file beside the notes", Switch, 0),
 ];
 
 #[derive(Debug, Default, Serialize, Deserialize)]

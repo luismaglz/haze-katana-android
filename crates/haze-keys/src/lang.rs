@@ -41,12 +41,111 @@ fn find(text: &str) -> Option<&'static str> {
 
 #[rustfmt::skip]
 const PL: &[(&str, &str)] = &[
+    ("Connect the Yamaha", "Podłącz Yamahę"),
+    // headphones
+    ("Sound on the computer", "Dźwięk na komputerze"),
+    ("The Yamaha in the headphones", "Yamaha w słuchawkach"),
+    ("Through the computer; turn the Yamaha's VOLUME down to zero", "Przez komputer; VOLUME na Yamasze skręć do zera"),
+    ("Volume on the computer", "Głośność na komputerze"),
+    ("Record the sound too", "Nagrywaj też dźwięk"),
+    ("A WAV file beside the notes", "Plik WAV obok nut"),
+    ("You hear the Yamaha on the computer. Turn its own VOLUME down to zero", "Słyszysz Yamahę na komputerze. Skręć jej własne VOLUME do zera"),
+    ("No sound from the Yamaha: check the USB cable", "Brak dźwięku z Yamahy: sprawdź kabel USB"),
+    ("Another program is using the sound of the Yamaha", "Inny program używa dźwięku Yamahy"),
+    ("The computer plays through the Yamaha: choose headphones in the system", "Komputer gra przez Yamahę: wybierz słuchawki w systemie"),
+    ("The computer has no sound output", "Komputer nie ma wyjścia dźwięku"),
+    ("The computer has no sound input", "Komputer nie ma wejścia dźwięku"),
+    ("The sound of the Yamaha stopped", "Dźwięk z Yamahy się urwał"),
+    ("Sound saved: {}", "Dźwięk zapisany: {}"),
+    ("Sound saved with gaps: {}", "Dźwięk zapisany z przerwami: {}"),
+    ("The sound was not recorded: {}", "Dźwięk się nie nagrał: {}"),
+    ("Close", "Zamknij"),
+    // looper, undo, two sounds
+    ("Record a loop", "Nagraj pętlę"),
+    ("Close the loop", "Zamknij pętlę"),
+    ("Add a layer", "Dodaj warstwę"),
+    ("Finish the layer", "Zakończ warstwę"),
+    ("Play the loop", "Graj pętlę"),
+    ("Stop the loop", "Zatrzymaj pętlę"),
+    ("Remove the last layer", "Usuń ostatnią warstwę"),
+    ("Throw the loop away", "Wyrzuć pętlę"),
+    ("Layers:", "Warstwy:"),
+    ("Keep the last 5 minutes", "Zachowaj ostatnie 5 minut"),
+    ("The looper has no room for another layer", "Pętla nie ma miejsca na kolejną warstwę"),
+    ("Undo the change of the sound", "Cofnij zmianę brzmienia"),
+    ("Sound", "Brzmienie"),
+    // learning
+    ("Show fingers", "Pokazuj palce"),
+    ("A suggestion; a teacher may know better", "Podpowiedź; nauczyciel może wiedzieć lepiej"),
+    ("Change hands", "Zmień ręce"),
+    ("Click a note to give it to the other hand", "Kliknij nutę, żeby dać ją drugiej ręce"),
+    ("Weakest the last time", "Ostatnio najsłabiej"),
+    ("Late by {} ms on average", "Średnio {} ms za późno"),
+    ("Early by {} ms on average", "Średnio {} ms za wcześnie"),
+    ("Right on the beat", "Równo z rytmem"),
+    ("Evenness: ±{} ms", "Równość: ±{} ms"),
+    ("Force of the keys: {}–{} of 127", "Siła uderzeń: {}–{} ze 127"),
+    // scenes
+    ("Scenes", "Sceny"),
+    ("Pedal calls the next scene", "Pedał włącza następną scenę"),
+    ("Only on the Scenes page; there it does not hold notes", "Tylko na stronie Sceny; tam nie podtrzymuje dźwięków"),
+    ("Concert {}", "Koncert {}"),
+    ("Yamaha panel", "Panel Yamahy"),
+    ("Lists", "Listy"),
+    ("New list", "Nowa lista"),
+    ("My list", "Moja lista"),
+    ("Undo", "Cofnij"),
+    ("Delete list", "Usuń listę"),
+    ("Name and note", "Nazwa i notatka"),
+    ("Name of the song", "Nazwa utworu"),
+    ("Name, e.g. Saturday", "Nazwa, np. Sobota"),
+    ("Note, e.g. style 12, starts on G", "Notatka, np. styl 12, zaczyna się od G"),
+    ("Add what plays now", "Dodaj to, co teraz gra"),
+    ("Next:", "Następna:"),
+    ("The last one", "Ostatnia"),
+    ("Take the sound of now", "Weź obecne brzmienie"),
+    ("Earlier", "Wcześniej"),
+    ("Later", "Później"),
+    ("Delete scene", "Usuń scenę"),
+    ("Choose the first scene", "Wybierz pierwszą scenę"),
+    ("Every song with its sound", "Każdy utwór ze swoim brzmieniem"),
+    ("Set up a sound, tempo and rhythm on Play and add it here. On stage the arrows, the space bar or the pedal call the next one.", "Ustaw brzmienie, tempo i rytm na stronie Graj i dodaj je tutaj. Na scenie następną włączasz strzałką, spacją albo pedałem."),
+    // practice
+    ("Practice", "Ćwiczenia"),
+    ("Exercise", "Ćwiczenie"),
+    ("Scale", "Gama"),
+    ("Arpeggio", "Pasaż"),
+    ("Chords and inversions", "Akordy i przewroty"),
+    ("Cadence", "Kadencja"),
+    ("Major", "Dur"),
+    ("Minor", "Moll"),
+    ("Harmonic minor", "Moll harm."),
+    ("Find the note", "Znajdź dźwięk"),
+    ("By ear", "Ze słuchu"),
+    ("From notes", "Z nut"),
+    ("5 keys", "5 klaw."),
+    ("White", "Białe"),
+    ("Black too", "I czarne"),
+    ("First C, then the note to find", "Najpierw C, potem dźwięk do znalezienia"),
+    ("Play this note", "Zagraj tę nutę"),
+    ("It was {}", "To było {}"),
+    ("That was {}, try again", "To było {}, spróbuj jeszcze raz"),
+    ("Yes, {}", "Tak, {}"),
+    ("The app plays, you find it on the keys", "Program gra, ty szukasz na klawiszach"),
+    ("The staff shows a note, you play it", "Pięciolinia pokazuje nutę, ty ją grasz"),
+    ("Begin", "Zacznij"),
+    ("Play it again", "Zagraj jeszcze raz"),
+    ("Show me", "Pokaż"),
+    ("Diary", "Dziennik"),
+    ("today", "dzisiaj"),
+    ("days in a row", "dni z rzędu"),
+    ("steps passed today", "kroków dziś"),
+    ("notes found today", "dźwięków dziś"),
     // pages and buttons
     ("Play", "Graj"),
     ("Songs", "Utwory"),
     ("Learn", "Nauka"),
     ("Settings", "Ustawienia"),
-    ("Connect the Yamaha with a USB cable and turn it on", "Podłącz Yamahę kablem USB i włącz ją"),
     ("panel only", "tylko panel"),
     ("Remove from favourites", "Usuń z ulubionych"),
     ("Add to favourites", "Dodaj do ulubionych"),
@@ -326,7 +425,11 @@ const PL: &[(&str, &str)] = &[
     ("2 bars", "2 takty"),
     ("Metronome in songs", "Metronom w piosence"),
     ("Voice", "Brzmienie"),
-    ("Plays the other hand", "Gra drugą rękę"),
+    (
+        "Of what the app plays. Your sound: the one chosen on Play",
+        "Tego, co gra aplikacja. Twoje brzmienie: wybrane w Graj",
+    ),
+    ("Your sound", "Twoje"),
     ("Piano", "Fortepian"),
     ("Organ", "Organy"),
     ("Strings", "Smyczki"),
@@ -373,7 +476,7 @@ const PL: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use crate::settings::Kind;
-    use crate::{lessons, rhythm, settings, songs, sounds};
+    use crate::{drills, lessons, rhythm, settings, songs, sounds};
 
     /// The same in both languages.
     const SAME: &[&str] = &[
@@ -452,6 +555,21 @@ mod tests {
         sounds::presets().iter().for_each(|p| add(&p.1.name));
         songs::GROUPS.into_iter().for_each(&mut add);
         rhythm::ALL.iter().for_each(|r| add(r.name));
+        drills::KINDS.into_iter().for_each(&mut add);
+        drills::MODES.into_iter().for_each(&mut add);
+        // these come from the thread of the sound card
+        let sound = include_str!("audio.rs").split("mod tests").next().unwrap();
+        for line in sound.lines().filter(|l| {
+            l.contains("const NO_")
+                || l.contains("Err(")
+                || l.contains("Failed(")
+                || l.contains("const BUSY")
+        }) {
+            quoted(line, "= ")
+                .chain(quoted(line, "Err("))
+                .chain(quoted(line, "Failed("))
+                .for_each(&mut add);
+        }
         for l in lessons::built_in() {
             add(&l.title);
             add(&l.author);
@@ -461,12 +579,17 @@ mod tests {
             include_str!("../ui/learn.slint"),
             include_str!("../ui/parts.slint"),
             include_str!("../ui/stage.slint"),
+            include_str!("../ui/scenes.slint"),
+            include_str!("../ui/practice.slint"),
         ] {
             quoted(ui, "Lang.t(").for_each(&mut add);
         }
         for code in [
             include_str!("app.rs"),
             include_str!("app/board.rs"),
+            include_str!("app/practice.rs"),
+            include_str!("app/sound.rs"),
+            include_str!("app/stagebook.rs"),
             include_str!("lessons.rs"),
             include_str!("main.rs"),
             include_str!("shot.rs"),

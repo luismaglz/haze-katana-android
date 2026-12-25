@@ -2,6 +2,7 @@
 //! waiting for the window. It sleeps until the next note or message.
 
 use crate::link::{Link, DRUMS, SLOTS, SONG};
+use crate::looper::{self, Looper};
 use crate::rhythm;
 use psr_core::voices::Address;
 use psr_core::{Hand, Mode, Note, Out, Player, Report, Setup, Song};
@@ -15,6 +16,18 @@ const LOOK: Duration = Duration::from_secs(2);
 const CHECK: Duration = Duration::from_secs(1);
 /// The chord that shows a voice, and the key added for a left one.
 const TASTE: [u8; 4] = [60, 64, 67, 41];
+
+/// Controllers of a voice nobody has changed, as General MIDI has them.
+const PLAIN: [(u8, u8); 8] = [
+    (7, 100),
+    (10, 64),
+    (74, 64),
+    (71, 64),
+    (73, 64),
+    (72, 64),
+    (91, 40),
+    (93, 0),
+];
 
 /// One voice of the app's sound.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,8 +57,10 @@ pub struct Tone {
     pub transpose: i8,
     /// hundredths of a half tone
     pub cents: i8,
-    /// the app's hand
+    /// the voice of what the app plays
     pub hand: Address,
+    /// the player's sound instead, when there is one
+    pub own_sound: bool,
     pub hand_volume: u8,
     pub drum_volume: u8,
     /// XG types; None: leave what the panel has
@@ -65,6 +80,7 @@ impl Default for Tone {
                 lsb: 112,
                 program: 0,
             },
+            own_sound: false,
             hand_volume: 100,
             drum_volume: 100,
             reverb: None,
@@ -100,9 +116,24 @@ pub enum Cmd {
     /// index of a rhythm and beats a minute; None: stop
     Rhythm(Option<(usize, f64)>),
     Record(bool),
+    /// hand over what was played in the last minutes, recorded or not
+    KeepPast,
+    Loop(Turn),
+    /// the pedal turns the page instead of holding notes
+    PedalNext(bool),
     /// everything quiet, and the keyboard its own again
     Panic,
     Quit,
+}
+
+/// The buttons of the looper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// record, then play, then one more layer, then play
+    Go,
+    Stop,
+    Undo,
+    Clear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +160,7 @@ pub enum Event {
     Key {
         key: u8,
         on: bool,
+        velocity: u8,
         verdict: Verdict,
     },
     App {
@@ -144,6 +176,16 @@ pub enum Event {
     PanelVoice(Address),
     /// what was played while recording, from its first note
     Take(Vec<Note>),
+    /// the same from the last minutes
+    Past(Vec<Note>),
+    /// a knob of the panel: controller and value
+    Knob(u8, u8),
+    /// the pedal, when it turns the page
+    Pedal,
+    /// what the looper does and how many layers it has
+    Loop(looper::State, usize),
+    /// the looper has no room for this sound
+    LoopFull,
 }
 
 pub struct Engine {
@@ -197,6 +239,10 @@ impl Beat {
     }
 }
 
+/// How long what was played is remembered.
+const PAST: f64 = 300.0;
+const PAST_NOTES: usize = 20_000;
+
 /// What the player plays, being recorded.
 struct Take {
     from: Instant,
@@ -204,6 +250,73 @@ struct Take {
     /// indices of notes whose key is down, and of those only the pedal holds
     held: Vec<usize>,
     lifted: Vec<usize>,
+}
+
+impl Take {
+    fn new() -> Take {
+        Take {
+            from: Instant::now(),
+            notes: vec![],
+            held: vec![],
+            lifted: vec![],
+        }
+    }
+
+    fn down(&mut self, key: u8, velocity: u8) {
+        let now = self.from.elapsed().as_secs_f64();
+        self.held.push(self.notes.len());
+        self.notes.push(Note {
+            start: now,
+            end: now,
+            key,
+            velocity,
+            hand: Hand::Right,
+        });
+    }
+
+    fn up(&mut self, key: u8, pedal: bool) {
+        let Some(i) = self.held.iter().position(|i| self.notes[*i].key == key) else {
+            return;
+        };
+        let i = self.held.remove(i);
+        self.notes[i].end = self.from.elapsed().as_secs_f64();
+        if pedal {
+            self.lifted.push(i);
+        }
+    }
+
+    fn pedal_up(&mut self) {
+        let now = self.from.elapsed().as_secs_f64();
+        for i in self.lifted.drain(..) {
+            self.notes[i].end = now;
+        }
+    }
+
+    /// Forget what is older than [`PAST`].
+    fn trim(&mut self) {
+        if self.held.is_empty() && self.lifted.is_empty() {
+            let old = self.from.elapsed().as_secs_f64() - PAST;
+            self.notes.retain(|n| n.end >= old);
+        }
+        if self.notes.len() > PAST_NOTES {
+            *self = Take::new();
+        }
+    }
+
+    /// The notes so far, from the first one.
+    fn notes(&self) -> Vec<Note> {
+        let now = self.from.elapsed().as_secs_f64();
+        let mut notes = self.notes.clone();
+        for i in self.held.iter().chain(&self.lifted) {
+            notes[*i].end = now;
+        }
+        let first = notes.first().map_or(0.0, |n| n.start);
+        for n in &mut notes {
+            n.start -= first;
+            n.end -= first;
+        }
+        notes
+    }
 }
 
 struct Desk {
@@ -220,10 +333,21 @@ struct Desk {
     tone: Tone,
     /// (key, channel, note) started by the player's keys
     sounding: Vec<(u8, u8, u8)>,
+    /// the voices last sent for the song
+    song: Vec<Voicing>,
+    /// like `sounding`, started by the song
+    singing: Vec<(u8, u8, u8)>,
     beat: Option<Beat>,
     /// times of the beats to click, seconds of the song; empty: no clicks
     clicks: Vec<f64>,
     take: Option<Take>,
+    past: Take,
+    looper: Looper,
+    /// when the looper was last advanced
+    turned: Instant,
+    /// the voice of the panel, when it was told
+    panel: Option<Address>,
+    pedal_next: bool,
     pedal: bool,
     down: [bool; 128],
     bank: (u8, u8),
@@ -244,9 +368,16 @@ impl Desk {
             patch: None,
             tone: Tone::default(),
             sounding: vec![],
+            song: vec![],
+            singing: vec![],
             beat: None,
             clicks: vec![],
             take: None,
+            past: Take::new(),
+            looper: Looper::default(),
+            turned: Instant::now(),
+            panel: None,
+            pedal_next: false,
             pedal: false,
             down: [false; 128],
             bank: (0, 0),
@@ -265,6 +396,7 @@ impl Desk {
             // the song first: a key counts at the moment it came
             self.catch_up();
             self.drum();
+            self.turn();
             if let Some(c) = cmd {
                 self.handle(c);
             }
@@ -279,7 +411,13 @@ impl Desk {
     /// End every note on every channel of ours.
     fn quiet(&mut self) {
         self.sounding.clear();
-        for ch in SLOTS.into_iter().chain([SONG, DRUMS]) {
+        self.singing.clear();
+        for ch in SLOTS
+            .into_iter()
+            .chain(SONG)
+            .chain(looper::CHANNELS)
+            .chain([DRUMS])
+        {
             self.send(&[0xB0 | ch, 64, 0]);
             self.send(&[0xB0 | ch, 123, 0]);
         }
@@ -289,6 +427,10 @@ impl Desk {
         let mut most = if self.link.is_some() { CHECK } else { LOOK };
         if let Some(b) = &self.beat {
             most = most.min(b.next.saturating_duration_since(Instant::now()));
+        }
+        if let Some(t) = self.looper.next_in() {
+            let t = Duration::from_secs_f64(t.clamp(0.0, 10.0));
+            most = most.min(t.saturating_sub(self.turned.elapsed()));
         }
         if !self.running {
             return most;
@@ -351,17 +493,62 @@ impl Desk {
             p.release_all(&mut out);
         }
         self.flush(out);
-        self.send(&[0xB0 | SONG, 123, 0]);
+        self.hush_song();
+    }
+
+    fn hush_song(&mut self) {
+        self.singing.clear();
+        for ch in SONG {
+            self.send(&[0xB0 | ch, 123, 0]);
+        }
+    }
+
+    /// The voices of what the app plays.
+    fn song_voices(&self) -> Vec<Voicing> {
+        let mut voices = match &self.patch {
+            Some(p) if self.tone.own_sound => p.voices.clone(),
+            _ => vec![Voicing {
+                slot: 0,
+                address: self.tone.hand,
+                controls: PLAIN,
+                shift: 0,
+                low: 0,
+                high: 127,
+            }],
+        };
+        for c in voices.iter_mut().flat_map(|v| &mut v.controls) {
+            if c.0 == 7 {
+                // as loud as the player's own keys at the full app volume
+                let full = if self.tone.own_sound { c.1 as u32 } else { 127 };
+                c.1 = (full * self.tone.hand_volume.min(127) as u32 / 127) as u8;
+            }
+        }
+        voices
+    }
+
+    fn set_song(&mut self) {
+        let new = self.song_voices();
+        let old = std::mem::replace(&mut self.song, new.clone());
+        self.send_voices(SONG, &old, &new);
     }
 
     /// Send only what is different: a knob must not cut the notes being held.
     fn set_patch(&mut self, new: Option<Patch>) {
         let old = std::mem::replace(&mut self.patch, new.clone());
-        let voice = |p: &Option<Patch>, slot| -> Option<Voicing> {
-            p.as_ref()?.voices.iter().find(|v| v.slot == slot).copied()
-        };
-        for (slot, ch) in SLOTS.into_iter().enumerate() {
-            let (was, is) = (voice(&old, slot), voice(&new, slot));
+        let voices = |p: &Option<Patch>| p.as_ref().map_or(vec![], |p| p.voices.clone());
+        self.send_voices(SLOTS, &voices(&old), &voices(&new));
+        self.set_song();
+        if old.is_some() != new.is_some() {
+            if let Some(l) = &mut self.link {
+                l.local_control(new.is_none());
+            }
+        }
+    }
+
+    fn send_voices(&mut self, channels: [u8; 3], old: &[Voicing], new: &[Voicing]) {
+        let voice = |v: &[Voicing], slot| v.iter().find(|v| v.slot == slot).copied();
+        for (slot, ch) in channels.into_iter().enumerate() {
+            let (was, is) = (voice(old, slot), voice(new, slot));
             let same = was.is_some() && was.map(|v| v.address) == is.map(|v| v.address);
             if was.is_some() && !same {
                 self.send(&[0xB0 | ch, 123, 0]);
@@ -378,34 +565,23 @@ impl Desk {
                 }
             }
         }
-        if old.is_some() != new.is_some() {
-            if let Some(l) = &mut self.link {
-                l.local_control(new.is_none());
-            }
-        }
     }
 
     fn set_tone(&mut self, new: Tone, all: bool) {
         let old = std::mem::replace(&mut self.tone, new);
-        if all || old.hand != new.hand {
-            for m in new.hand.select(SONG) {
-                self.send(&m);
-            }
+        if all {
+            self.song.clear();
         }
-        self.send(&[0xB0 | SONG, 7, new.hand_volume.min(127)]);
+        self.set_song();
         self.send(&[0xB0 | DRUMS, 7, new.drum_volume.min(127)]);
         if all || old.cents != new.cents {
-            // RPN 1, fine tuning: 64 is in tune, the ends are a half tone away
-            let v = (new.cents as i32 * 64 / 100 + 64).clamp(0, 127) as u8;
-            for ch in SLOTS.into_iter().chain([SONG]) {
-                for (c, v) in [(101, 0), (100, 1), (6, v), (101, 127), (100, 127)] {
-                    self.send(&[0xB0 | ch, c, v]);
-                }
+            for ch in SLOTS.into_iter().chain(SONG).chain(looper::CHANNELS) {
+                self.tune(ch);
             }
         }
         if old.transpose != new.transpose {
             // the app's notes end by the key they started with
-            self.send(&[0xB0 | SONG, 123, 0]);
+            self.hush_song();
         }
         for (address, old, new) in [
             (0x00, old.reverb, new.reverb),
@@ -467,6 +643,88 @@ impl Desk {
         }
     }
 
+    /// Bring the loops to the present.
+    fn turn(&mut self) {
+        let now = Instant::now();
+        let dt = now.saturating_duration_since(self.turned).as_secs_f64();
+        self.turned = now;
+        for m in self.looper.advance(dt) {
+            self.send(&m);
+        }
+        if self.looper.full() {
+            self.button(Turn::Go);
+        }
+    }
+
+    fn button(&mut self, b: Turn) {
+        use looper::State;
+        match (b, self.looper.state) {
+            (Turn::Go, State::First | State::Over) => {
+                let bar = self.beat.as_ref().map(|b| {
+                    let steps = b.rhythm.steps() as u32;
+                    (b.length() * steps).as_secs_f64()
+                });
+                self.looper.close(bar);
+            }
+            (Turn::Go, State::Stopped) => self.looper.resume(),
+            (Turn::Go, _) => {
+                let voices = match &self.patch {
+                    Some(p) => p.voices.clone(),
+                    None => vec![Voicing {
+                        slot: 0,
+                        address: self.panel.unwrap_or(self.tone.hand),
+                        controls: PLAIN,
+                        shift: 0,
+                        low: 0,
+                        high: 127,
+                    }],
+                };
+                let up = self.patch.as_ref().map_or(0, |_| self.tone.transpose);
+                if !self.looper.record(voices, up) {
+                    return (self.emit)(Event::LoopFull);
+                }
+                for (ch, v) in self.looper.sound() {
+                    for m in v.address.select(ch) {
+                        self.send(&m);
+                    }
+                    for (c, v) in v.controls {
+                        self.send(&[0xB0 | ch, c, v]);
+                    }
+                    self.tune(ch);
+                }
+            }
+            (Turn::Stop, _) => {
+                self.looper.close(None);
+                self.looper.stop();
+                self.hush_loops(&looper::CHANNELS);
+            }
+            (Turn::Undo, _) => {
+                let gone = self.looper.undo();
+                self.hush_loops(&gone);
+            }
+            (Turn::Clear, _) => {
+                self.looper = Looper::default();
+                self.hush_loops(&looper::CHANNELS);
+            }
+        }
+        (self.emit)(Event::Loop(self.looper.state, self.looper.layers()));
+    }
+
+    fn hush_loops(&mut self, channels: &[u8]) {
+        for ch in channels {
+            self.send(&[0xB0 | ch, 64, 0]);
+            self.send(&[0xB0 | ch, 123, 0]);
+        }
+    }
+
+    /// RPN 1, fine tuning: 64 is in tune, the ends are a half tone away.
+    fn tune(&mut self, ch: u8) {
+        let v = (self.tone.cents as i32 * 64 / 100 + 64).clamp(0, 127) as u8;
+        for (c, v) in [(101, 0), (100, 1), (6, v), (101, 127), (100, 127)] {
+            self.send(&[0xB0 | ch, c, v]);
+        }
+    }
+
     fn hit(&mut self, key: u8, velocity: u8) {
         self.send(&[0x90 | DRUMS, key, velocity]);
         self.send(&[0x80 | DRUMS, key, 0]);
@@ -489,8 +747,8 @@ impl Desk {
             Cmd::Press(key) => {
                 let key = key & 0x7F;
                 if self.patch.is_none() {
-                    self.send(&[0x90 | SONG, key, 90]);
-                    self.sounding.push((key, SONG, key));
+                    self.send(&[0x90 | SONG[0], key, 90]);
+                    self.sounding.push((key, SONG[0], key));
                 }
                 self.play(key, 90);
                 self.key_down(key, 90);
@@ -598,30 +856,26 @@ impl Desk {
                     }
                 }
             }
-            Cmd::Record(true) => {
-                self.take = Some(Take {
-                    from: Instant::now(),
-                    notes: vec![],
-                    held: vec![],
-                    lifted: vec![],
-                });
-            }
+            Cmd::Record(true) => self.take = Some(Take::new()),
             Cmd::Record(false) => {
-                if let Some(mut t) = self.take.take() {
-                    let now = t.from.elapsed().as_secs_f64();
-                    for i in t.held.drain(..).chain(t.lifted.drain(..)) {
-                        t.notes[i].end = now;
-                    }
-                    let first = t.notes.first().map_or(0.0, |n| n.start);
-                    for n in &mut t.notes {
-                        n.start -= first;
-                        n.end -= first;
-                    }
-                    (self.emit)(Event::Take(t.notes));
+                if let Some(t) = self.take.take() {
+                    (self.emit)(Event::Take(t.notes()));
+                }
+            }
+            Cmd::KeepPast => {
+                self.past.trim();
+                (self.emit)(Event::Past(self.past.notes()));
+            }
+            Cmd::Loop(b) => self.button(b),
+            Cmd::PedalNext(on) => {
+                self.pedal_next = on;
+                if on {
+                    self.sustain(0);
                 }
             }
             Cmd::Panic => {
                 self.beat = None;
+                self.button(Turn::Clear);
                 self.running = false;
                 self.quiet();
                 self.set_patch(None);
@@ -648,30 +902,45 @@ impl Desk {
             }
             [0xB0, 0, v] => self.bank.0 = v,
             [0xB0, 32, v] => self.bank.1 = v,
-            [0xC0, program] => (self.emit)(Event::PanelVoice(Address {
-                msb: self.bank.0,
-                lsb: self.bank.1,
-                program,
-            })),
-            // pedals and wheels go with the notes
-            [0xB0, c @ (1 | 11 | 64 | 66 | 67), v] => {
-                if c == 64 {
-                    self.pedal = v >= 64;
-                    if let Some(p) = &mut self.player {
-                        p.pedal(self.pedal);
-                    }
-                    if let Some(t) = self.take.as_mut().filter(|_| v < 64) {
-                        let now = t.from.elapsed().as_secs_f64();
-                        for i in t.lifted.drain(..) {
-                            t.notes[i].end = now;
-                        }
-                    }
-                }
-                self.everywhere(0xB0, c, v);
+            [0xC0, program] => {
+                let address = Address {
+                    msb: self.bank.0,
+                    lsb: self.bank.1,
+                    program,
+                };
+                self.panel = Some(address);
+                (self.emit)(Event::PanelVoice(address));
             }
+            // the knobs of the panel; the window has the same ones and sends them on
+            [0xB0, c @ (71 | 74), v] => (self.emit)(Event::Knob(c, v)),
+            [0xB0, 64, v] if self.pedal_next => {
+                if v >= 64 && !std::mem::replace(&mut self.pedal, true) {
+                    (self.emit)(Event::Pedal);
+                } else if v < 64 {
+                    self.pedal = false;
+                }
+            }
+            [0xB0, 64, v] => self.sustain(v),
+            // pedals and wheels go with the notes
+            [0xB0, c @ (1 | 11 | 66 | 67), v] => self.everywhere(0xB0, c, v),
             [0xE0, a, b] => self.everywhere(0xE0, a, b),
             _ => {}
         }
+    }
+
+    fn sustain(&mut self, v: u8) {
+        self.pedal = v >= 64;
+        if let Some(p) = &mut self.player {
+            p.pedal(self.pedal);
+        }
+        if !self.pedal {
+            self.past.pedal_up();
+            if let Some(t) = &mut self.take {
+                t.pedal_up();
+            }
+        }
+        self.looper.pedal(self.pedal);
+        self.everywhere(0xB0, 64, v);
     }
 
     /// To every channel of the app's sound.
@@ -689,16 +958,11 @@ impl Desk {
             return;
         }
         if let Some(t) = &mut self.take {
-            let now = t.from.elapsed().as_secs_f64();
-            t.held.push(t.notes.len());
-            t.notes.push(Note {
-                start: now,
-                end: now,
-                key,
-                velocity,
-                hand: Hand::Right,
-            });
+            t.down(key, velocity);
         }
+        self.past.trim();
+        self.past.down(key, velocity);
+        self.looper.press(key, velocity);
         let mut verdict = Verdict::None;
         let mut out = vec![];
         let live = self.running && self.count.is_none();
@@ -716,6 +980,7 @@ impl Desk {
         (self.emit)(Event::Key {
             key,
             on: true,
+            velocity,
             verdict,
         });
         let any = live && self.player.is_some();
@@ -734,18 +999,17 @@ impl Desk {
         if let Some(p) = &mut self.player {
             p.release(key);
         }
+        // a pedal that turns pages holds nothing
+        let pedal = self.pedal && !self.pedal_next;
         if let Some(t) = &mut self.take {
-            if let Some(i) = t.held.iter().position(|i| t.notes[*i].key == key) {
-                let i = t.held.remove(i);
-                t.notes[i].end = t.from.elapsed().as_secs_f64();
-                if self.pedal {
-                    t.lifted.push(i);
-                }
-            }
+            t.up(key, pedal);
         }
+        self.past.up(key, pedal);
+        self.looper.release(key);
         (self.emit)(Event::Key {
             key,
             on: false,
+            velocity: 0,
             verdict: Verdict::None,
         });
     }
@@ -801,7 +1065,6 @@ impl Desk {
             Some(_) => self.tone.transpose as i32,
             None => 0,
         };
-        let moved = |key: u8| (key as i32 + up).clamp(0, 127) as u8;
         for o in out {
             match o {
                 Out::On {
@@ -809,7 +1072,19 @@ impl Desk {
                     velocity,
                     hand,
                 } => {
-                    self.send(&[0x90 | SONG, moved(key), velocity.clamp(1, 127)]);
+                    let notes: Vec<(u8, u8, u8)> = self
+                        .song
+                        .iter()
+                        .filter(|v| (v.low..=v.high).contains(&key))
+                        .map(|v| {
+                            let note = (key as i32 + v.shift as i32 + up).clamp(0, 127);
+                            (key, SONG[v.slot], note as u8)
+                        })
+                        .collect();
+                    for (_, ch, note) in &notes {
+                        self.send(&[0x90 | ch, *note, velocity.clamp(1, 127)]);
+                    }
+                    self.singing.extend(notes);
                     (self.emit)(Event::App {
                         key,
                         on: true,
@@ -817,7 +1092,14 @@ impl Desk {
                     });
                 }
                 Out::Off { key, hand } => {
-                    self.send(&[0x80 | SONG, moved(key), 0]);
+                    let (over, on) = std::mem::take(&mut self.singing)
+                        .into_iter()
+                        .partition(|s| s.0 == key);
+                    self.singing = on;
+                    let over: Vec<(u8, u8, u8)> = over;
+                    for (_, ch, note) in over {
+                        self.send(&[0x80 | ch, note, 0]);
+                    }
                     (self.emit)(Event::App {
                         key,
                         on: false,
@@ -939,6 +1221,46 @@ mod tests {
     }
 
     #[test]
+    fn a_song_plays_in_the_players_sound_and_leaves_no_note_behind() {
+        let (mut d, _rx) = desk();
+        let on = |key| Out::On {
+            key,
+            velocity: 80,
+            hand: Hand::Right,
+        };
+        let off = |key| Out::Off {
+            key,
+            hand: Hand::Right,
+        };
+        let own = Tone {
+            own_sound: true,
+            hand_volume: 127,
+            ..Tone::default()
+        };
+        d.handle(Cmd::Tone(own));
+        // no sound chosen: the voice of the settings
+        d.flush(vec![on(60)]);
+        assert_eq!(d.singing, [(60, SONG[0], 60)]);
+        d.flush(vec![off(60)]);
+        let mut s = crate::sounds::Sound::new(2);
+        let mut strings = crate::sounds::Layer::new(108);
+        strings.octave = 1;
+        s.layers[1] = Some(strings);
+        d.handle(Cmd::Sound(s.patch()));
+        assert_eq!(d.song, s.patch().unwrap().voices);
+        d.flush(vec![on(60)]);
+        assert_eq!(d.singing, [(60, SONG[0], 60), (60, SONG[1], 72)]);
+        // another sound while the key is down
+        d.handle(Cmd::Sound(None));
+        d.flush(vec![off(60)]);
+        assert!(d.singing.is_empty());
+        // a fixed voice stays whatever the player's sound is
+        d.handle(Cmd::Tone(Tone::default()));
+        d.handle(Cmd::Sound(s.patch()));
+        assert_eq!(d.song.len(), 1);
+    }
+
+    #[test]
     fn a_recording_starts_with_its_first_note_and_the_pedal_holds() {
         let (mut d, rx) = desk();
         d.handle(Cmd::Record(true));
@@ -959,6 +1281,53 @@ mod tests {
         assert_eq!((take[0].start, take[0].key), (0.0, 60));
         assert!(take[0].end >= 0.03 && take[1].start >= take[0].end);
         assert_eq!(take[1].velocity, 70);
+    }
+
+    #[test]
+    fn what_was_played_is_kept_without_recording_and_the_pedal_can_turn_pages() {
+        let (mut d, rx) = desk();
+        d.midi(&[0x90, 60, 80]);
+        std::thread::sleep(Duration::from_millis(20));
+        d.midi(&[0x80, 60, 0]);
+        d.midi(&[0x90, 64, 80]);
+        d.handle(Cmd::KeepPast);
+        let past = rx.try_iter().find_map(|e| match e {
+            Event::Past(n) => Some(n),
+            _ => None,
+        });
+        let past = past.unwrap();
+        assert_eq!((past.len(), past[0].start), (2, 0.0));
+        assert!(past[0].end >= 0.02);
+        d.handle(Cmd::PedalNext(true));
+        for v in [127, 127, 0, 127] {
+            d.midi(&[0xB0, 64, v]);
+        }
+        d.midi(&[0xB0, 74, 30]);
+        let all: Vec<Event> = rx.try_iter().collect();
+        let pages = all.iter().filter(|e| matches!(e, Event::Pedal)).count();
+        assert_eq!(pages, 2);
+        assert!(all.iter().any(|e| matches!(e, Event::Knob(74, 30))));
+    }
+
+    #[test]
+    fn the_looper_takes_the_sound_with_it_and_panic_empties_it() {
+        let (mut d, _rx) = desk();
+        let mut s = crate::sounds::Sound::new(2);
+        s.layers[1] = Some(crate::sounds::Layer::new(108));
+        d.handle(Cmd::Sound(s.patch()));
+        d.handle(Cmd::Loop(Turn::Go));
+        d.midi(&[0x90, 60, 80]);
+        std::thread::sleep(Duration::from_millis(350));
+        d.turn();
+        d.midi(&[0x80, 60, 0]);
+        d.handle(Cmd::Loop(Turn::Go));
+        assert_eq!(d.looper.state, looper::State::Playing);
+        assert!(d.sleep() <= Duration::from_millis(400));
+        d.handle(Cmd::Panic);
+        assert_eq!(
+            (d.looper.state, d.looper.layers()),
+            (looper::State::Empty, 0)
+        );
     }
 
     /// Plays aloud on a connected PSR-E473, one part every 4 seconds; record its USB audio

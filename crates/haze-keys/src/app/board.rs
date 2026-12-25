@@ -1,13 +1,15 @@
 //! The Play page: the sound in layers, the lists, rhythm and recording.
 
 use super::*;
+use crate::engine::Turn;
+use crate::looper::State;
 
 const SLOTS: [&str; 3] = ["Main", "Dual", "Left hand"];
 /// Own sounds are numbered after the ready ones.
 const OWN_FROM: usize = 1000;
 /// General places in the two lists: 0 is everything, 1 the player's own.
 const MINE: usize = 1;
-const BPM: (i32, i32) = (40, 240);
+pub(super) const BPM: (i32, i32) = (40, 240);
 
 fn rows<T: Clone + Default, R: Clone + 'static>(
     cells: Vec<T>,
@@ -23,7 +25,7 @@ fn rows<T: Clone + Default, R: Clone + 'static>(
 }
 
 /// A list being used must keep its rows, or a knob is lost in the middle of a turn.
-fn refill<T: Clone + PartialEq + 'static>(
+pub(super) fn refill<T: Clone + PartialEq + 'static>(
     old: ModelRc<T>,
     new: Vec<T>,
     set: impl FnOnce(ModelRc<T>),
@@ -99,10 +101,10 @@ impl App {
         v.on_panel_voice(|| with(|a| a.use_sound(None)));
         v.on_knob(|i, v| {
             with(|a| {
-                let slot = a.slot;
-                a.change(|s| {
+                let (slot, i) = (a.slot, i as usize % KNOBS.len());
+                a.turn_knob(slot, i, |s| {
                     if let Some(l) = &mut s.layers[slot] {
-                        l.knobs[i as usize % KNOBS.len()] = v.clamp(0, 127) as u8;
+                        l.knobs[i] = v.clamp(0, 127) as u8;
                     }
                 });
             })
@@ -154,10 +156,30 @@ impl App {
             with(|a| {
                 a.end_replay();
                 a.recording = !a.recording;
+                if a.recording {
+                    let path = lessons::free(&a.dir.join("songs")).ok();
+                    a.tape(path.as_deref());
+                    a.take_path = path;
+                } else {
+                    a.tape(None);
+                }
                 a.send(Cmd::Record(a.recording));
                 a.show_band();
             })
         });
+        v.on_keep_past(|| with(|a| a.send(Cmd::KeepPast)));
+        v.on_loop_go(|| with(|a| a.send(Cmd::Loop(Turn::Go))));
+        v.on_loop_stop(|| with(|a| a.send(Cmd::Loop(Turn::Stop))));
+        v.on_loop_undo(|| with(|a| a.send(Cmd::Loop(Turn::Undo))));
+        v.on_loop_clear(|| with(|a| a.send(Cmd::Loop(Turn::Clear))));
+        v.on_undo(|| {
+            with(|a| {
+                if let Some(s) = a.before.pop() {
+                    a.put_sound(s);
+                }
+            })
+        });
+        v.on_side_picked(|i| with(|a| a.pick_side(i as usize % 2)));
         v.on_replay(|| with(|a| a.replay()));
         v.on_learn_take(|| {
             with(|a| {
@@ -173,8 +195,19 @@ impl App {
 
     pub(super) fn use_sound(&mut self, s: Option<Sound>) {
         // a voice of the panel only has nothing a computer could choose
-        self.sound = s.filter(|s| s.patch().is_some());
-        if self.sound.is_none() {
+        let s = s.filter(|s| s.patch().is_some());
+        if s != self.sound {
+            self.remember();
+        }
+        self.put_sound(s);
+    }
+
+    /// The sound itself, nothing to take back.
+    fn put_sound(&mut self, s: Option<Sound>) {
+        self.turning = None;
+        self.sound = s;
+        let has = |l: &Sound| l.layers[self.slot].is_some();
+        if !self.sound.as_ref().is_some_and(has) {
             self.slot = 0;
         }
         self.send_sound();
@@ -182,7 +215,56 @@ impl App {
         self.show_list();
     }
 
+    fn remember(&mut self) {
+        self.before.push(self.sound.clone());
+        if self.before.len() > 100 {
+            self.before.remove(0);
+        }
+    }
+
+    /// Two sounds side by side: a click goes to the other, both can be changed.
+    fn pick_side(&mut self, i: usize) {
+        if i == self.side {
+            return;
+        }
+        self.pair[self.side] = Some(self.sound.clone());
+        self.side = i;
+        // the first time there is nothing to compare with yet: it starts as a copy
+        let s = self.pair[i].take().unwrap_or_else(|| self.sound.clone());
+        self.use_sound(s);
+        self.show_sound();
+        self.taste();
+    }
+
+    fn turn_knob(&mut self, slot: usize, i: usize, f: impl FnOnce(&mut Sound)) {
+        if self.sound.is_some() && self.turning != Some((slot, i)) {
+            self.remember();
+            self.turning = Some((slot, i));
+        }
+        self.apply(f);
+    }
+
+    /// A knob of the panel turns the same one here, in every layer.
+    pub(super) fn panel_knob(&mut self, controller: u8, value: u8) {
+        let Some(i) = KNOBS.iter().position(|k| k.1 == controller) else {
+            return;
+        };
+        self.turn_knob(3, i, |s| {
+            for l in s.layers.iter_mut().flatten() {
+                l.knobs[i] = value.min(127);
+            }
+        });
+    }
+
     fn change(&mut self, f: impl FnOnce(&mut Sound)) {
+        if self.sound.is_some() {
+            self.remember();
+            self.turning = None;
+            self.apply(f);
+        }
+    }
+
+    fn apply(&mut self, f: impl FnOnce(&mut Sound)) {
         if let Some(s) = &mut self.sound {
             f(s);
             self.send_sound();
@@ -235,7 +317,7 @@ impl App {
     }
 
     /// Ready sets are translated; a name the player typed is not.
-    fn set_name<'a>(&self, s: &'a Sound) -> &'a str {
+    pub(super) fn set_name<'a>(&self, s: &'a Sound) -> &'a str {
         if self.shelf.own.iter().any(|o| o.name == s.name) {
             return &s.name;
         }
@@ -299,6 +381,8 @@ impl App {
         refill(p.get_slots(), slots.collect(), |m| p.set_slots(m));
         p.set_slot(self.slot as i32);
         p.set_own(own);
+        p.set_can_undo(!self.before.is_empty());
+        p.set_side(self.side as i32);
         p.set_title(match &self.sound {
             None => t("Yamaha plays its own voice").into(),
             Some(s) if s.name.is_empty() => t("New set").into(),
@@ -431,6 +515,7 @@ impl App {
 
     pub(super) fn keep_take(&mut self, notes: Vec<Note>) {
         self.recording = false;
+        let path = self.take_path.take();
         let ui = self.ui();
         let p = Play::get(&ui);
         if notes.is_empty() {
@@ -438,8 +523,8 @@ impl App {
             return self.show_band();
         }
         let beats = rhythm::ALL[self.rhythm].beats;
-        let dir = self.dir.join("songs");
-        match lessons::keep(&dir, &notes, beats, self.bpm as f64) {
+        let path = path.map_or_else(|| lessons::free(&self.dir.join("songs")), Ok);
+        match path.and_then(|p| lessons::keep(&p, &notes, beats, self.bpm as f64)) {
             Ok(l) => {
                 p.set_take_text(l.title.as_str().into());
                 self.lessons.push(l);
@@ -476,6 +561,31 @@ impl App {
             self.auto = [None; 128];
             self.show_keys();
             self.show_band();
+        }
+    }
+
+    pub(super) fn show_loop(&self, state: State, layers: usize) {
+        let ui = self.ui();
+        let p = Play::get(&ui);
+        p.set_loop_state(state as i32);
+        p.set_loop_layers(layers as i32);
+    }
+
+    /// The name of what is held down.
+    pub(super) fn show_chord(&self) {
+        let ui = self.ui();
+        let p = Play::get(&ui);
+        let held = (0..128u8).filter(|k| self.held[*k as usize].is_some());
+        let keys: Vec<u8> = held.collect();
+        let name = psr_core::chord::chord(&keys).map_or(String::new(), |c| {
+            let mut name = format!("{}{}", note_name(c.root), c.kind);
+            if c.bass != c.root {
+                name += &format!("/{}", note_name(c.bass));
+            }
+            name
+        });
+        if p.get_chord() != name.as_str() {
+            p.set_chord(name.into());
         }
     }
 

@@ -31,6 +31,10 @@ export global Learn {
     in property <float> score;
     in property <string> verdict;
     in property <string> next;
+    /// early or late, how even, how loud
+    in property <[string]> facts;
+    in property <bool> fixing;
+    callback fix();
     callback toggle();
     callback tempo(int);
     callback mode-picked(int);
@@ -186,6 +190,7 @@ component Result inherits Rectangle {
                 alignment: center;
                 Text { text: Learn.passed ? Lang.t("Step passed") : Lang.t("Once more"); font-size: 22px; font-weight: 750; color: T.text; }
                 Text { text: Learn.verdict; wrap: word-wrap; font-size: 14px; color: T.text-2; }
+                for f in Learn.facts: Text { text: f; font-size: 13px; color: T.text-3; }
                 Rectangle { height: 4px; }
                 HorizontalLayout {
                     spacing: 8px;
@@ -238,7 +243,8 @@ export component LearnPage inherits VerticalLayout {
                     height: 74px;
                     background: @linear-gradient(180deg, #24201d, #171412);
                     Text { x: 16px; y: 11px; text: Learn.title; font-size: 18px; font-weight: 700; color: T.text; }
-                    Text { x: parent.width - self.width - 16px; y: 15px; text: Learn.song + ", " + Learn.author; font-size: 13px; color: T.text-3; }
+                    fix := Btn { x: parent.width - self.width - 12px; y: 7px; width: self.min-width; compact: true; text: Lang.t("Change hands"); active: Learn.fixing; clicked => { Learn.fix(); } }
+                    Text { x: fix.x - self.width - 14px; y: 15px; text: Learn.song + ", " + Learn.author; font-size: 13px; color: T.text-3; }
                     HorizontalLayout {
                         x: 14px;
                         y: 44px;

@@ -1,6 +1,8 @@
 //! Haze Keys without a window, audio or ports: everything here runs and is tested without a
 //! keyboard. Time comes in as arguments; nothing reads a clock.
 
+pub mod chord;
+pub mod fingers;
 pub mod hands;
 pub mod player;
 pub mod score;

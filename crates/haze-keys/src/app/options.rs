@@ -13,8 +13,9 @@ impl App {
 
     pub(super) fn tone(&self) -> Tone {
         let s = &self.settings;
-        let hand = HANDS[s.get("hand") as usize];
-        let voice = voices::all().iter().find(|v| v.number == hand);
+        // the choice after the last voice: the player's own sound
+        let hand = HANDS.get(s.get("hand") as usize);
+        let voice = voices::all().iter().find(|v| Some(&v.number) == hand);
         let kind = |key: &str, first: u8| match s.get(key) {
             0 => None,
             n => Some(first + n as u8 - 1),
@@ -27,6 +28,7 @@ impl App {
             hand: voice
                 .and_then(|v| v.address)
                 .unwrap_or(Tone::default().hand),
+            own_sound: hand.is_none(),
             hand_volume: volume("hand_volume"),
             drum_volume: volume("click_volume"),
             // XG: 1 hall, 2 room, 3 stage, 4 plate; 0x41 chorus, 0x42 celeste, 0x43 flanger
@@ -80,6 +82,10 @@ impl App {
             return self.use_language();
         }
         self.send(Cmd::Tone(self.tone()));
+        if ["phones", "phones_volume", "reset"].contains(&key) {
+            self.listen_on_phones();
+        }
+        self.send_pedal();
         self.show_options();
         self.show_band();
         // names, hints and tempo of the lesson; a change of the rules starts the step again
@@ -102,9 +108,13 @@ impl App {
         self.show_list();
         self.show_sound();
         self.show_band();
-        if self.page == SONGS {
-            self.show_songs();
+        match self.page {
+            SONGS => self.show_songs(),
+            SCENES => self.show_scenes(),
+            PRACTICE => self.show_practice(),
+            _ => {}
         }
+        self.notice("", false);
         self.reset();
     }
 

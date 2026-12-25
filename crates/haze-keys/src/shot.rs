@@ -108,7 +108,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{lang, Learn, Play, Songs};
+    use crate::{lang, Learn, Play, Practice, Scenes, Songs};
     use slint::Model;
 
     /// Presses everything the window offers, without a keyboard on the cable.
@@ -129,7 +129,7 @@ mod tests {
                 r.render(&mut buf, 800);
             });
         };
-        for page in 0..4 {
+        for page in 0..6 {
             ui.invoke_page_picked(page);
             frame();
         }
@@ -192,12 +192,102 @@ mod tests {
         p.invoke_rhythm_toggled();
         assert!(p.get_drumming());
         p.invoke_rhythm_toggled();
+        // back through every change, then the two sounds side by side
+        let now = p.get_slots().row_data(0).unwrap();
+        p.invoke_voice_picked(17);
+        assert!(p.get_can_undo() && p.get_slots().row_data(0).unwrap() != now);
+        p.invoke_undo();
+        assert_eq!(p.get_slots().row_data(0).unwrap(), now);
+        p.invoke_side_picked(1);
+        p.invoke_voice_picked(17);
+        p.invoke_side_picked(0);
+        assert_eq!(p.get_slots().row_data(0).unwrap(), now);
+        p.invoke_side_picked(1);
+        assert_ne!(p.get_slots().row_data(0).unwrap(), now);
+        p.invoke_loop_go();
+        p.invoke_loop_stop();
+        p.invoke_loop_undo();
+        p.invoke_loop_clear();
+        p.invoke_keep_past();
         p.invoke_record();
         p.invoke_record();
         p.invoke_replay();
         p.invoke_learn_take();
         p.invoke_panel_voice();
         assert!(!p.get_own());
+
+        // scenes: two of them, there and back
+        let c = Scenes::get(&ui);
+        ui.invoke_page_picked(4);
+        c.invoke_turn(1);
+        c.invoke_add();
+        c.invoke_named("One".into(), "in G".into());
+        p.invoke_preset_picked(3);
+        let third = p.get_title();
+        p.invoke_bpm_step(5);
+        c.invoke_add();
+        c.invoke_named("Two".into(), "".into());
+        assert_eq!((c.get_scenes().row_count(), c.get_scene()), (2, 1));
+        c.invoke_turn(1);
+        assert_eq!(c.get_scene(), 1, "stays on the last one");
+        c.invoke_turn(-1);
+        assert!(!p.get_own());
+        c.invoke_turn(1);
+        assert_eq!(p.get_title(), third);
+        frame();
+        c.invoke_move(-1);
+        assert_eq!(c.get_scenes().row_data(0).unwrap().name, "Two");
+        c.invoke_replace();
+        c.invoke_remove();
+        assert_eq!(c.get_scenes().row_count(), 1);
+        c.invoke_undo();
+        assert_eq!(c.get_scenes().row_count(), 2);
+        c.invoke_list_added("".into());
+        assert_eq!(c.get_scenes().row_count(), 0);
+        c.invoke_list_removed();
+        c.set_editing(1);
+        frame();
+        c.set_editing(0);
+
+        // exercises, questions
+        let q = Practice::get(&ui);
+        ui.invoke_page_picked(5);
+        for kind in 0..2 {
+            for range in 0..3 {
+                q.invoke_quiz_set(kind, range);
+                q.invoke_quiz_toggled();
+                assert!(q.get_asking());
+                q.invoke_quiz_again();
+                q.invoke_quiz_skipped();
+                frame();
+                q.invoke_quiz_toggled();
+                assert!(!q.get_asking());
+            }
+        }
+        for kind in 0..4 {
+            ui.invoke_page_picked(5);
+            q.invoke_drill_set(kind, kind * 3, kind % 3);
+            q.invoke_drill_started();
+            assert_eq!(ui.get_page(), 2);
+            Learn::get(&ui).invoke_toggle();
+            frame();
+        }
+
+        // a note in the other hand, found by its place in the picture
+        let stage = Stage::get(&ui);
+        let l = Learn::get(&ui);
+        l.invoke_fix();
+        let n = stage.get_notes().row_data(3).unwrap();
+        stage.invoke_touched(n.x + n.w / 2.0, n.start + n.len / 2.0);
+        let same = |m: &crate::NoteRow| (m.x, m.start) == (n.x, n.start);
+        let m = stage.get_notes().iter().find(same).unwrap();
+        assert_ne!(m.right, n.right);
+        l.invoke_fix();
+        stage.invoke_scrolled(1.0);
+        assert!(stage.get_pos() > 0.9);
+        ui.invoke_phones_toggled();
+        assert!(ui.get_phones());
+        ui.invoke_phones_toggled();
 
         // songs: every group, every card
         let s = Songs::get(&ui);
@@ -221,6 +311,7 @@ mod tests {
             l.invoke_step_picked(1);
             frame();
         }
+        assert!(!s.get_cards().iter().any(|c| c.total == 0));
 
         // settings: up, down, back to the start; "folder" would open a file manager
         let o = Options::get(&ui);
@@ -252,6 +343,7 @@ mod tests {
         frame();
         app::shut_down();
         assert!(dir.join("settings.json").exists() && dir.join("sounds.json").exists());
+        assert!(dir.join("scenes.json").exists() && dir.join("diary.json").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

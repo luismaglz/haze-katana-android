@@ -24,6 +24,12 @@ export global Stage {
     callback sized(length, length);
     callback down(float, float);
     callback up();
+    /// a click gives a note to the other hand
+    in property <bool> fixing;
+    /// the wheel, in seconds of the song
+    callback scrolled(float);
+    /// 0..1 across, seconds above the keys
+    callback touched(float, float);
 }
 
 export component KeyBed inherits Rectangle {
@@ -148,6 +154,14 @@ export component Fall inherits Rectangle {
                     color: #1b0f06;
                 }
             }
+        }
+    }
+    TouchArea {
+        mouse-cursor: Stage.fixing ? pointer : default;
+        clicked => { if Stage.fixing { Stage.touched(self.mouse-x / self.width, (self.height - self.mouse-y) / root.second); } }
+        scroll-event(e) => {
+            Stage.scrolled(e.delta-y / root.second);
+            accept
         }
     }
     // where the notes land

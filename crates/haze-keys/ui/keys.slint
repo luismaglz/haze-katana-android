@@ -11,8 +11,10 @@ import { K, Metal, Glass, Level, Screw, PlayKey, Ring, Stepper, Mark, Slide } fr
 import { Options, OptionsPage, SettingRow, SettingCard } from "options.slint";
 import { Stage, KeyBed, NoteRow, Line, Beam, Badge } from "stage.slint";
 import { Learn, LearnPage, StepRow, BarCell, Ask } from "learn.slint";
+import { Scenes, ScenesPage, SceneBox, SceneRow } from "scenes.slint";
+import { Practice, PracticePage, DayBar } from "practice.slint";
 
-export { T, Stage, Lang, Learn, Options, SettingRow, SettingCard }
+export { T, Stage, Lang, Learn, Options, SettingRow, SettingCard, Scenes, SceneRow, Practice, DayBar }
 export struct SongCard { index: int, own: bool, title: string, author: string, level: int, level-text: string, length: string, done: int, total: int, cover: image, chosen: bool }
 export struct VoiceCell { number: int, name: string, panel: bool, star: bool }
 export struct PresetCell { index: int, name: string, about: string, own: bool, chosen: bool }
@@ -46,6 +48,21 @@ export global Play {
     in property <string> take-text;
     in property <string> transposition;
     in-out property <bool> saving;
+    /// the name of what is held down
+    in property <string> chord;
+    /// 0 empty, 1 the first layer, 2 playing, 3 one more layer, 4 stopped
+    in property <int> loop-state;
+    in property <int> loop-layers;
+    in property <bool> can-undo;
+    /// which of the two compared sounds plays
+    in property <int> side;
+    callback keep-past();
+    callback loop-go();
+    callback loop-stop();
+    callback loop-undo();
+    callback loop-clear();
+    callback undo();
+    callback side-picked(int);
     callback search(string);
     callback group-picked(int);
     callback tab-picked(int);
@@ -188,10 +205,36 @@ component Band inherits Rectangle {
         Btn { horizontal-stretch: 0; text: Play.recording ? Lang.t("Finish") : Lang.t("Record"); icon: Play.recording ? "M7 7 H17 V17 H7 Z" : "M12 6 A6 6 0 1 0 12 18 A6 6 0 1 0 12 6"; primary: Play.recording; clicked => { Play.record(); } }
         if Play.has-take && !Play.recording: Btn { horizontal-stretch: 0; text: Play.replaying ? "Stop" : Lang.t("Play back"); clicked => { Play.replay(); } }
         if Play.has-take && !Play.recording: Btn { horizontal-stretch: 0; text: Lang.t("Learn it"); clicked => { Play.learn-take(); } }
+        if Play.chord != "": Text { text: Play.chord; vertical-alignment: center; font-size: 19px; font-weight: 750; color: K.cream; }
         Text { horizontal-stretch: 1; min-width: 0px; text: Play.recording ? Lang.t("Recording, play now") : Play.take-text; vertical-alignment: center; overflow: elide; font-size: 12px; color: Play.recording ? T.accent : T.text-3; }
         Text { text: Lang.t("Transpose"); vertical-alignment: center; font-size: 12px; color: T.text-3; }
         VerticalLayout { alignment: center; Stepper { height: 32px; middle: 28px; letters: 13px; text: Play.transposition; a11y: Lang.t("Transpose"); step(d) => { Play.transpose(d); } } }
         if Play.own: Btn { horizontal-stretch: 0; text: Lang.t("Save set"); clicked => { Play.saving = true; } }
+    }
+}
+
+/// Loops of what was played, and the last minutes, on the cloth of the amplifier.
+component Looper inherits Rectangle {
+    width: row.preferred-width;
+    height: 46px;
+    border-radius: 12px;
+    background: #0c0907d8;
+    border-width: 1px;
+    border-color: #ffffff1c;
+    row := HorizontalLayout {
+        padding: 6px;
+        spacing: 6px;
+        Btn {
+            text: Play.loop-state == 0 ? Lang.t("Record a loop") : Play.loop-state == 1 ? Lang.t("Close the loop") : Play.loop-state == 2 ? Lang.t("Add a layer") : Play.loop-state == 3 ? Lang.t("Finish the layer") : Lang.t("Play the loop");
+            icon: "M17 3 L21 7 L17 11 M21 7 H8 A5 5 0 0 0 3 12 M7 21 L3 17 L7 13 M3 17 H16 A5 5 0 0 0 21 12";
+            primary: Play.loop-state == 1 || Play.loop-state == 3;
+            clicked => { Play.loop-go(); }
+        }
+        if Play.loop-state > 0 && Play.loop-state < 4: VerticalLayout { alignment: center; Mark { d: "M7 7 H17 V17 H7 Z"; filled: true; tint: K.cream; a11y: Lang.t("Stop the loop"); clicked => { Play.loop-stop(); } } }
+        if Play.loop-layers > 1: VerticalLayout { alignment: center; Mark { d: "M9 5 L4 10 L9 15 M4 10 H15 A5 5 0 0 1 15 20 H12"; tint: K.cream; a11y: Lang.t("Remove the last layer"); clicked => { Play.loop-undo(); } } }
+        if Play.loop-state > 0: VerticalLayout { alignment: center; Mark { d: "M5 7 H19 M10 7 V4 H14 V7 M7 7 L8 20 H16 L17 7"; tint: K.cream; a11y: Lang.t("Throw the loop away"); clicked => { Play.loop-clear(); } } }
+        if Play.loop-layers > 0: Text { text: Lang.t("Layers:") + " " + Play.loop-layers; vertical-alignment: center; font-size: 13px; font-weight: 600; color: K.cream; }
+        if Play.loop-state == 0: Btn { text: Lang.t("Keep the last 5 minutes"); clicked => { Play.keep-past(); } }
     }
 }
 
@@ -268,16 +311,35 @@ component PlayPage inherits VerticalLayout {
             height: grille.height;
             background: @linear-gradient(90deg, #0c090700, #0c0907d0 60%);
         }
-        Text { x: parent.width - self.width - 44px; y: grille.height / 2 - 22px; text: Play.title; font-size: 26px; font-weight: 750; color: K.cream; }
+        Looper { x: max(300px, parent.width * 0.3); y: (grille.height - self.height) / 2; }
+        HorizontalLayout {
+            x: parent.width - self.width - 30px;
+            width: self.preferred-width;
+            y: (grille.height - self.height) / 2;
+            height: 28px;
+            spacing: 8px;
+            if Play.can-undo: VerticalLayout { alignment: center; Mark { d: "M9 5 L4 10 L9 15 M4 10 H15 A5 5 0 0 1 15 20 H12"; tint: K.cream; a11y: Lang.t("Undo the change of the sound"); clicked => { Play.undo(); } } }
+            for n[i] in ["A", "B"]: Rectangle {
+                width: 28px;
+                border-radius: 7px;
+                background: i == Play.side ? K.cream : ab.has-hover ? #ffffff30 : #0c0907b0;
+                accessible-role: button;
+                accessible-label: Lang.t("Sound") + " " + n;
+                accessible-action-default => { Play.side-picked(i); }
+                Text { text: n; font-size: 13px; font-weight: 750; color: i == Play.side ? #21180f : K.cream; }
+                ab := TouchArea { mouse-cursor: pointer; clicked => { Play.side-picked(i); } }
+            }
+        }
+        Text { x: parent.width - self.width - 144px; y: grille.height / 2 - 22px; text: Play.title; font-size: 26px; font-weight: 750; color: K.cream; }
         if Play.own: Rectangle {
-            x: parent.width - self.width - 37px;
+            x: parent.width - self.width - 137px;
             y: grille.height / 2 + 10px;
             width: back.preferred-width + 14px;
             height: 24px;
             back := Text { text: Lang.t("Back to the panel voice"); font-size: 13px; font-weight: 600; color: bt.has-hover ? T.accent-hi : T.accent; }
             bt := TouchArea { mouse-cursor: pointer; clicked => { Play.panel-voice(); } }
         }
-        if !Play.own: Text { x: parent.width - self.width - 44px; y: grille.height / 2 + 13px; text: Lang.t("Choose a set or a voice below"); font-size: 13px; color: T.text-2; }
+        if !Play.own: Text { x: parent.width - self.width - 144px; y: grille.height / 2 + 13px; text: Lang.t("Choose a set or a voice below"); font-size: 13px; color: T.text-2; }
         Metal {
             x: 5px;
             y: grille.height;
@@ -513,16 +575,32 @@ export component KeysWindow inherits Window {
     background: #100e0d;
     default-font-family: T.display;
     default-font-size: 13px;
-    /// 0 Graj, 1 Utwory, 2 Nauka, 3 Ustawienia; no page until the app listens to what pages tell it
+    /// 0 Graj, 1 Utwory, 2 Nauka, 3 Ustawienia, 4 Sceny, 5 Ćwiczenia; no page until the app listens to what pages tell it
     in property <int> page: -1;
     in property <string> device;
     callback page-picked(int);
+    /// the Yamaha is heard on the computer
+    in property <bool> phones;
+    /// how late the sound is, or "!"
+    in property <string> phones-text;
+    callback phones-toggled();
+    in property <string> notice;
+    in property <bool> notice-bad;
+    callback notice-closed();
+    // a box with a field takes the keys away and must give them back
+    property <bool> box: (Play.saving && page == 0) || (Scenes.editing > 0 && page == 4);
+    changed box => { if !box { keys.focus(); } }
+    changed page => { keys.focus(); }
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(e) => {
             if e.text == " " && root.page == 2 {
                 if Learn.result { Learn.go-on(); } else { Learn.toggle(); }
                 return accept;
+            }
+            if root.page == 4 {
+                if e.text == Key.PageDown || e.text == Key.DownArrow || e.text == Key.RightArrow || e.text == " " { Scenes.turn(1); return accept; }
+                if e.text == Key.PageUp || e.text == Key.UpArrow || e.text == Key.LeftArrow { Scenes.turn(-1); return accept; }
             }
             reject
         }
@@ -538,9 +616,9 @@ export component KeysWindow inherits Window {
             background: @linear-gradient(180deg, #1b1815, #0f0d0c);
             Rectangle { y: parent.height - 1px; height: 1px; background: #000000; }
             HorizontalLayout {
-                padding-left: 20px;
-                padding-right: 20px;
-                spacing: 18px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
                 HorizontalLayout {
                     spacing: 9px;
                     VerticalLayout { alignment: center; Image { width: 36px; height: 36px; source: @image-url("art/brand-tile.svg"); } }
@@ -555,13 +633,38 @@ export component KeysWindow inherits Window {
                     alignment: center;
                     HorizontalLayout {
                         spacing: 4px;
-                        SubTab { pad: 16px; icon: "M3 5 H21 V19 H3 Z M9 5 V19 M15 5 V19 M7.5 5 V13 M16.5 5 V13"; text: Lang.t("Play"); active: root.page == 0; clicked => { root.page-picked(0); } }
-                        SubTab { pad: 16px; icon: "M9 18 V5 L20 3 V16 M9 18 A3 3 0 1 1 3 18 A3 3 0 1 1 9 18 M20 16 A3 3 0 1 1 14 16 A3 3 0 1 1 20 16"; text: Lang.t("Songs"); active: root.page == 1; clicked => { root.page-picked(1); } }
-                        SubTab { pad: 16px; icon: "M12 3 A9 9 0 1 0 21 12 M12 8 A4 4 0 1 0 16 12 M12 12 L20 4"; text: Lang.t("Learn"); active: root.page == 2; clicked => { root.page-picked(2); } }
-                        SubTab { pad: 16px; icon: "M4 7 H20 M4 12 H20 M4 17 H20 M9 5 V9 M15 10 V14 M7 15 V19"; text: Lang.t("Settings"); active: root.page == 3; clicked => { root.page-picked(3); } }
+                        SubTab { pad: 11px; icon: "M3 5 H21 V19 H3 Z M9 5 V19 M15 5 V19 M7.5 5 V13 M16.5 5 V13"; text: Lang.t("Play"); active: root.page == 0; clicked => { root.page-picked(0); } }
+                        SubTab { pad: 11px; icon: "M4 6 H20 M4 12 H14 M4 18 H11 M16 11 L21 14.5 L16 18 Z"; text: Lang.t("Scenes"); active: root.page == 4; clicked => { root.page-picked(4); } }
+                        SubTab { pad: 11px; icon: "M9 18 V5 L20 3 V16 M9 18 A3 3 0 1 1 3 18 A3 3 0 1 1 9 18 M20 16 A3 3 0 1 1 14 16 A3 3 0 1 1 20 16"; text: Lang.t("Songs"); active: root.page == 1; clicked => { root.page-picked(1); } }
+                        SubTab { pad: 11px; icon: "M12 3 A9 9 0 1 0 21 12 M12 8 A4 4 0 1 0 16 12 M12 12 L20 4"; text: Lang.t("Learn"); active: root.page == 2; clicked => { root.page-picked(2); } }
+                        SubTab { pad: 11px; icon: "M4 9 V15 M7 7 V17 M7 12 H17 M17 7 V17 M20 9 V15"; text: Lang.t("Practice"); active: root.page == 5; clicked => { root.page-picked(5); } }
+                        SubTab { pad: 11px; icon: "M4 7 H20 M4 12 H20 M4 17 H20 M9 5 V9 M15 10 V14 M7 15 V19"; text: Lang.t("Settings"); active: root.page == 3; clicked => { root.page-picked(3); } }
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 34px;
+                        width: ph.preferred-width;
+                        border-radius: 17px;
+                        background: root.phones ? T.accent.with-alpha(0.18) : pt.has-hover ? T.fill-hover : #00000060;
+                        border-width: 1px;
+                        border-color: root.phones ? T.accent.with-alpha(0.7) : T.edge;
+                        accessible-role: switch;
+                        accessible-label: Lang.t("The Yamaha in the headphones");
+                        accessible-checked: root.phones;
+                        accessible-action-default => { root.phones-toggled(); }
+                        ph := HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            VerticalLayout { alignment: center; Icon { d: "M4 15 V12 A8 8 0 0 1 20 12 V15 M4 14 H7 V20 H4 Z M17 14 H20 V20 H17 Z"; size: 18px; tint: root.phones ? T.accent : T.text-2; } }
+                            if root.phones && root.phones-text != "": Text { text: root.phones-text; vertical-alignment: center; font-size: 12px; font-weight: 650; color: root.phones-text == "!" ? T.led-red : T.accent; }
+                        }
+                        pt := TouchArea { mouse-cursor: pointer; clicked => { root.phones-toggled(); } }
+                    }
+                }
                 VerticalLayout {
                     alignment: center;
                     Rectangle {
@@ -576,16 +679,25 @@ export component KeysWindow inherits Window {
                             padding-right: 16px;
                             spacing: 8px;
                             VerticalLayout { alignment: center; Lamp { c: T.led-green; lit: root.device != ""; size: 11px; } }
-                            Text { text: root.device != "" ? root.device : Lang.t("Connect the Yamaha with a USB cable and turn it on"); vertical-alignment: center; font-weight: 600; color: root.device != "" ? T.text : T.text-3; }
+                            Text { text: root.device != "" ? root.device : Lang.t("Connect the Yamaha"); vertical-alignment: center; font-weight: 600; color: root.device != "" ? T.text : T.text-3; }
                         }
                     }
                 }
             }
         }
+        if root.notice != "": Rectangle {
+            height: 34px;
+            background: root.notice-bad ? #5a1f1c : #3a2a18;
+            Text { x: 20px; width: parent.width - 70px; text: root.notice; vertical-alignment: center; overflow: elide; font-size: 13px; font-weight: 600; color: K.cream; }
+            Mark { x: parent.width - 40px; d: "M6 6 L18 18 M18 6 L6 18"; tint: K.cream; a11y: Lang.t("Close"); clicked => { root.notice-closed(); } }
+        }
         if root.page == 0: PlayPage { vertical-stretch: 1; room: root.height; }
         if root.page == 1: SongsPage { vertical-stretch: 1; }
         if root.page == 2: LearnPage { vertical-stretch: 1; room: root.height; }
         if root.page == 3: OptionsPage { vertical-stretch: 1; }
+        if root.page == 4: ScenesPage { vertical-stretch: 1; }
+        if root.page == 5: PracticePage { vertical-stretch: 1; room: root.height; }
     }
     if Play.saving && root.page == 0: SaveBox { width: root.width; height: root.height; }
+    if Scenes.editing > 0 && root.page == 4: SceneBox { width: root.width; height: root.height; }
 }

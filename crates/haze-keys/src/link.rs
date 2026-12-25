@@ -8,8 +8,8 @@ use std::time::Instant;
 
 /// USB name of the PSR-E473 (0499:1710).
 const PORT: &str = "Digital Keyboard";
-/// The app's hand of a song.
-pub const SONG: u8 = 14;
+/// What the app plays of a song: main, dual, left.
+pub const SONG: [u8; 3] = [14, 11, 10];
 /// The player's keys, when the app chooses the sound: main, dual, left.
 pub const SLOTS: [u8; 3] = [15, 13, 12];
 /// General MIDI drums: the count-in.
@@ -108,7 +108,7 @@ fn local_control(out: &mut MidiOutputConnection, on: bool) {
 pub fn unmute() {
     if MUTED.swap(false, Relaxed) {
         if let Some(mut out) = MidiOutput::new("haze-keys").ok().and_then(open_out) {
-            for ch in SLOTS.into_iter().chain([SONG]) {
+            for ch in SLOTS.into_iter().chain(SONG).chain(crate::looper::CHANNELS) {
                 let _ = out.send(&[0xB0 | ch, 123, 0]);
             }
             local_control(&mut out, true);

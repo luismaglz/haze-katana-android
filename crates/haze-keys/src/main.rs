@@ -2,13 +2,18 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod audio;
+mod diary;
 mod disk;
 mod draw;
+mod drills;
 mod engine;
 mod lang;
 mod lessons;
 mod link;
+mod looper;
 mod rhythm;
+mod scenes;
 mod settings;
 mod shot;
 mod songs;
@@ -25,8 +30,9 @@ Haze Keys: lessons and sounds for the Yamaha PSR-E473
   haze-keys                 open the window
   haze-keys SONG.mid        add a song and open the window
   haze-keys --png FILE      save a picture of the window, without keyboard or window
-      --page 0|1|2|3        Play, Songs, Learn, Settings
-      --scene NAME          start, wait, play, wrong, pass, fail, voice, voices
+      --page 0..5           Play, Songs, Learn, Settings, Scenes, Practice
+      --scene NAME          start, wait, play, wrong, pass, fail, voice, voices,
+                            loop, scenes, staff, hands
       --lang en|pl          language of the picture
       --size 1360x860  --scale 1.0";
 
@@ -36,8 +42,9 @@ Haze Keys: nauka i brzmienia dla Yamahy PSR-E473
   haze-keys                 otwórz okno
   haze-keys UTWÓR.mid       dodaj utwór i otwórz okno
   haze-keys --png PLIK      zapisz obraz okna, bez klawiszy i bez okna
-      --page 0|1|2|3        Graj, Utwory, Nauka, Ustawienia
-      --scene NAZWA         start, wait, play, wrong, pass, fail, voice, voices
+      --page 0..5           Graj, Utwory, Nauka, Ustawienia, Sceny, Ćwiczenia
+      --scene NAZWA         start, wait, play, wrong, pass, fail, voice, voices,
+                            loop, scenes, staff, hands
       --lang en|pl          język obrazu
       --size 1360x860  --scale 1.0";
 

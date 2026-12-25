@@ -8,6 +8,10 @@ license.workspace = true
 [dependencies]
 psr-core = { path = "../psr-core" }
 midir = "0.10"
+# the sound of the keyboard over USB, only when asked for
+cpal = "0.15"
+hound = "3.5.1"
+rtrb = "0.4.1"
 serde.workspace = true
 serde_json.workspace = true
 png = "0.18"

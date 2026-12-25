@@ -14,9 +14,14 @@ export global Options {
 
 component Row inherits Rectangle {
     in property <SettingRow> r;
-    height: 62px;
+    /// more choices than fit beside the title go under it
+    property <bool> wide: r.names.length > 5;
+    height: wide ? 106px : 62px;
+    if wide: Slide { x: 18px; y: 56px; each: (root.width - 42px) / r.names.length; names: r.names; chosen: r.value; picked(i) => { Options.changed(r.key, i); } }
     Rectangle { y: 0; height: 1px; background: #ffffff0e; }
     HorizontalLayout {
+        y: 0;
+        height: 62px;
         padding-left: 18px;
         padding-right: 18px;
         spacing: 16px;
@@ -30,7 +35,7 @@ component Row inherits Rectangle {
         VerticalLayout {
             alignment: center;
             if r.kind == 0: Switch { on: r.value != 0; a11y: r.title; toggled(v) => { Options.changed(r.key, v ? 1 : 0); } }
-            if r.kind == 1: Slide { each: r.names.length > 4 ? 73px : 80px; names: r.names; chosen: r.value; picked(i) => { Options.changed(r.key, i); } }
+            if r.kind == 1 && !root.wide: Slide { each: r.names.length > 4 ? 73px : 80px; names: r.names; chosen: r.value; picked(i) => { Options.changed(r.key, i); } }
             if r.kind == 2: Stepper { height: 34px; middle: 76px; letters: 14px; text: r.shown; a11y: r.title; step(d) => { Options.changed(r.key, r.value + d * r.step); } }
             if r.kind == 3: Btn { text: r.action; clicked => { Options.changed(r.key, 1); } }
         }
@@ -39,17 +44,21 @@ component Row inherits Rectangle {
 
 component Card inherits Rectangle {
     in property <SettingCard> c;
-    height: 52px + c.rows.length * 62px;
+    height: 52px + rows.preferred-height;
     border-radius: 14px;
     background: @linear-gradient(180deg, #26221e, #191613);
     border-width: 1px;
     border-color: T.edge;
     Text { x: 18px; y: 16px; text: c.title; font-size: 17px; font-weight: 750; color: T.accent; }
-    for r[i] in c.rows: Row { x: 0; y: 50px + i * 62px; width: parent.width; r: r; }
+    rows := VerticalLayout {
+        y: 50px;
+        alignment: start;
+        for r in c.rows: Row { r: r; }
+    }
 }
 
 export component OptionsPage inherits Rectangle {
-    // the first and the last card on the left, the two between them on the right
+    // two columns, about as long as each other
     property <length> w: (self.width - 24px * 2 - 16px) / 2;
     ScrollView {
         width: parent.width;
@@ -73,6 +82,7 @@ export component OptionsPage inherits Rectangle {
             alignment: start;
             if Options.cards.length > 1: Card { c: Options.cards[1]; }
             if Options.cards.length > 2: Card { c: Options.cards[2]; }
+            if Options.cards.length > 4: Card { c: Options.cards[4]; }
         }
     }
 }
