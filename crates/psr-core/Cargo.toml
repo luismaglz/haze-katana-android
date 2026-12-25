@@ -1,0 +1,9 @@
+[package]
+name = "psr-core"
+description = "Haze Keys without a window, audio or ports: songs, hands, practice and voices of the Yamaha PSR-E473"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+midly = { version = "0.5.3", default-features = false, features = ["std"] }

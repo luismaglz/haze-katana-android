@@ -1,0 +1,8 @@
+/// Words in the chosen language. The table is in lang.rs.
+export global Lang {
+    in property <int> lang;
+    pure callback find(string, int) -> string;
+    find(text, lang) => { text }
+    // reading `lang` here makes every text follow the setting at once
+    public pure function t(text: string) -> string { find(text, root.lang) }
+}

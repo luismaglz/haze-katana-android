@@ -1,0 +1,156 @@
+// The keyboard and the notes falling on it.
+import { Lang } from "lang.slint";
+import { T } from "../../katana-studio/ui/theme.slint";
+import { K } from "parts.slint";
+
+export struct NoteRow { x: float, w: float, start: float, len: float, right: bool, mine: bool, label: string }
+export struct Line { at: float, bar: int }
+export struct Beam { x: float, w: float, tint: color, power: float }
+export struct Badge { x: float, w: float, black: bool, text: string, right: bool }
+
+export global Stage {
+    in property <image> keys;
+    in property <[Badge]> badges;
+    in property <[NoteRow]> notes;
+    in property <[Line]> lines;
+    in property <[Beam]> beams;
+    /// seconds of the song, from the start of the section
+    in property <float> pos;
+    /// seconds of the song that fit above the keys
+    in property <float> view: 4;
+    in property <image> backdrop;
+    /// where the left hand's keys end, 0..1; below 0: no split
+    in property <float> split: -1;
+    callback sized(length, length);
+    callback down(float, float);
+    callback up();
+}
+
+export component KeyBed inherits Rectangle {
+    height: 170px;
+    clip: true;
+    background: #0a0807;
+    function tell() { Stage.sized(self.width, bed.height); }
+    init => { tell(); }
+    changed width => { tell(); }
+    changed height => { tell(); }
+    accessible-role: image;
+    accessible-label: Lang.t("Keyboard");
+    // the case: a felt strip under a polished edge
+    Rectangle { y: 0; height: 9px; background: @linear-gradient(180deg, #3b332b, #15110e 70%, #060504); }
+    Rectangle { y: 0; height: 1px; background: #ffffff38; }
+    Rectangle { y: 8px; height: 4px; background: @linear-gradient(180deg, #a03a28, #5f1d14); }
+    bed := Rectangle {
+        y: 12px;
+        height: parent.height - 12px;
+        Image { width: parent.width; height: parent.height; source: Stage.keys; image-fit: fill; }
+        if Stage.split >= 0: Rectangle {
+            x: Stage.split * parent.width - 1.5px;
+            width: 3px;
+            background: @linear-gradient(180deg, K.left, K.left-deep);
+        }
+        for b in Stage.badges: Rectangle {
+            property <length> d: min(b.w * bed.width * (b.black ? 1.12 : 0.8), 26px);
+            x: (b.x + b.w / 2) * bed.width - self.width / 2;
+            y: b.black ? bed.height * 0.62 - self.height - 22px : bed.height * 0.9 - self.height - 4px;
+            width: d;
+            height: d;
+            border-radius: d / 2;
+            background: b.right ? @linear-gradient(170deg, #FF9A3C, #D9601A) : @linear-gradient(170deg, #7FA0FF, #3E5BD0);
+            border-width: 1.5px;
+            border-color: #ffffffd0;
+            Text { text: b.text; color: white; font-family: T.mono; font-weight: 700; font-size: d * 0.56; }
+        }
+    }
+    TouchArea {
+        y: 12px;
+        height: parent.height - 12px;
+        property <bool> held;
+        function touch() { Stage.down(self.mouse-x / self.width, self.mouse-y / self.height); }
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { self.held = true; self.touch(); }
+            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { self.held = false; Stage.up(); }
+        }
+        // sliding over the keys plays them
+        moved => { if self.held { self.touch(); } }
+    }
+}
+
+export component Fall inherits Rectangle {
+    clip: true;
+    property <length> second: self.height / Stage.view;
+    background: #0b0908;
+    Image { width: parent.width; height: parent.height; source: Stage.backdrop; image-fit: cover; }
+    Rectangle { background: @linear-gradient(180deg, #0b0908 0%, #0b090800 30%, #0b090800 60%, #0b0908c0 100%); }
+    // octaves
+    for i in 5: Rectangle { x: (7 + i * 7) / 36 * parent.width; width: 1px; background: #ffffff10; }
+    // light over the keys that sound
+    for b in Stage.beams: Rectangle {
+        x: b.x * parent.width - 6px;
+        width: b.w * parent.width + 12px;
+        y: parent.height * 0.25;
+        height: parent.height * 0.75;
+        background: @linear-gradient(0deg, b.tint.with-alpha(0.42 * b.power) 0%, b.tint.with-alpha(0.12 * b.power) 40%, b.tint.with-alpha(0) 100%);
+    }
+    // everything that moves hangs from one point
+    sheet := Rectangle {
+        x: 0;
+        y: root.height + Stage.pos * root.second;
+        width: root.width;
+        height: 0px;
+        for l in Stage.lines: Rectangle {
+            x: 0;
+            y: -l.at * root.second;
+            width: root.width;
+            height: 1px;
+            background: l.bar > 0 ? #ffffff38 : #ffffff0e;
+            if l.bar > 0: Text { x: 12px; y: -16px; text: Lang.t("bar") + " " + l.bar; font-size: 11px; font-weight: 600; color: #ffffff70; }
+        }
+        for n in Stage.notes: Rectangle {
+            property <color> c: n.right ? K.right : K.left;
+            property <color> deep: n.right ? K.right-deep : K.left-deep;
+            x: n.x * root.width;
+            width: n.w * root.width;
+            y: -(n.start + n.len) * root.second;
+            height: max(n.len * root.second - 3px, 6px);
+            // glow
+            if n.mine: Rectangle {
+                x: -4px;
+                y: -4px;
+                width: parent.width + 8px;
+                height: parent.height + 8px;
+                border-radius: 10px;
+                background: c.with-alpha(0.10);
+            }
+            if n.mine: Rectangle {
+                x: -2px;
+                y: -2px;
+                width: parent.width + 4px;
+                height: parent.height + 4px;
+                border-radius: 8px;
+                background: c.with-alpha(0.16);
+            }
+            Rectangle {
+                x: 1px;
+                width: parent.width - 2px;
+                border-radius: min(6px, self.width / 2);
+                background: n.mine ? @linear-gradient(180deg, c.brighter(0.25) 0%, c 30%, deep 100%)
+                    : @linear-gradient(180deg, deep.with-alpha(0.30), deep.with-alpha(0.18));
+                border-width: 1px;
+                border-color: n.mine ? #ffffff66 : c.with-alpha(0.35);
+                if n.mine && self.height > 20px && self.width > (n.label.character-count > 1 ? 26px : 13px): Text {
+                    y: parent.height - self.height - 4px;
+                    text: n.label;
+                    font-family: T.mono;
+                    font-weight: 700;
+                    font-size: min(15px, parent.width * 0.52);
+                    color: #1b0f06;
+                }
+            }
+        }
+    }
+    // where the notes land
+    Rectangle { y: parent.height - 26px; height: 26px; background: @linear-gradient(0deg, #FF9B4240, #FF9B4200); }
+    Rectangle { y: parent.height - 2px; height: 2px; background: @linear-gradient(90deg, #FF9B4220, #FFC388 50%, #FF9B4220); }
+}

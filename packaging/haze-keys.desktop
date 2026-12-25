@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Haze Keys
+GenericName=Piano practice
+GenericName[pl]=Nauka gry na klawiszach
+Comment=Learn songs and choose voices on a Yamaha PSR-E473
+Comment[pl]=Nauka utworów i brzmienia dla Yamahy PSR-E473
+Exec=haze-keys %f
+Icon=haze-keys
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=yamaha;psr;piano;midi;keyboard;
+StartupWMClass=haze-keys

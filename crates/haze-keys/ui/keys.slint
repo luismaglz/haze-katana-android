@@ -1,0 +1,591 @@
+import "../../katana-studio/ui/fonts/AdwaitaSans-Regular.ttf";
+import "../../katana-studio/ui/fonts/JetBrainsMono-Bold.ttf";
+import { Lang } from "lang.slint";
+import { T } from "../../katana-studio/ui/theme.slint";
+import { Icon, Icons, Btn, SearchField, BrowserItem } from "../../katana-studio/ui/widgets.slint";
+import { SubTab } from "../../katana-studio/ui/shell.slint";
+import { Lamp } from "../../katana-studio/ui/gear.slint";
+import { BigKnob, ParamRow } from "../../katana-studio/ui/inspector.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
+import { K, Metal, Glass, Level, Screw, PlayKey, Ring, Stepper, Mark, Slide } from "parts.slint";
+import { Options, OptionsPage, SettingRow, SettingCard } from "options.slint";
+import { Stage, KeyBed, NoteRow, Line, Beam, Badge } from "stage.slint";
+import { Learn, LearnPage, StepRow, BarCell, Ask } from "learn.slint";
+
+export { T, Stage, Lang, Learn, Options, SettingRow, SettingCard }
+export struct SongCard { index: int, own: bool, title: string, author: string, level: int, level-text: string, length: string, done: int, total: int, cover: image, chosen: bool }
+export struct VoiceCell { number: int, name: string, panel: bool, star: bool }
+export struct PresetCell { index: int, name: string, about: string, own: bool, chosen: bool }
+export struct PresetRow { a: PresetCell, b: PresetCell, c: PresetCell }
+export struct SoundSlot { label: string, used: bool, number: string, name: string, octave: string, split: string }
+export struct VoiceRow { a: VoiceCell, b: VoiceCell, c: VoiceCell }
+export struct Group { name: string, count: int }
+
+export global Play {
+    in property <[SoundSlot]> slots;
+    in property <int> slot;
+    /// a sound of the app, not of the panel
+    in property <bool> own;
+    in property <string> title;
+    in property <[ParamRow]> knobs;
+    /// 0 ready sounds, 1 voices
+    in property <int> tab;
+    in property <[VoiceRow]> voices;
+    in property <[PresetRow]> presets;
+    in property <int> chosen: -1;
+    in property <[Group]> groups;
+    in property <int> group;
+    in property <string> found;
+    in-out property <string> query;
+    in property <string> rhythm;
+    in property <int> bpm;
+    in property <bool> drumming;
+    in property <bool> recording;
+    in property <bool> replaying;
+    in property <bool> has-take;
+    in property <string> take-text;
+    in property <string> transposition;
+    in-out property <bool> saving;
+    callback search(string);
+    callback group-picked(int);
+    callback tab-picked(int);
+    callback voice-picked(int);
+    callback star(int);
+    callback preset-picked(int);
+    callback preset-removed(int);
+    callback save(string);
+    callback panel-voice();
+    callback knob(int, int);
+    callback slot-picked(int);
+    callback slot-removed(int);
+    callback octave(int, int);
+    callback split(int);
+    callback transpose(int);
+    callback rhythm-step(int);
+    callback rhythm-toggled();
+    callback bpm-step(int);
+    callback record();
+    callback replay();
+    callback learn-take();
+}
+export global Songs {
+    in property <[SongCard]> cards;
+    in property <string> note;
+    /// the song being learnt
+    in property <string> title;
+    in property <string> step;
+    in property <float> done;
+    in property <image> wide;
+    in property <int> current;
+    in property <[string]> groups;
+    in property <int> group;
+    callback open(int);
+    callback add();
+    callback group-picked(int);
+    callback remove(int);
+    /// size of the big picture and of a cover
+    callback sized(length, length, length, length);
+}
+
+component VoiceKey inherits Rectangle {
+    in property <VoiceCell> v;
+    property <bool> on: v.number == Play.chosen && v.name != "";
+    border-radius: 8px;
+    visible: v.name != "";
+    background: on ? @linear-gradient(90deg, #FF9B4240, #FF9B4214) : ta.has-hover && !v.panel ? T.fill-hover : transparent;
+    accessible-role: button;
+    accessible-label: v.name;
+    accessible-action-default => { if !v.panel { Play.voice-picked(v.number); } }
+    ta := TouchArea { enabled: !v.panel; mouse-cursor: v.panel ? default : pointer; clicked => { Play.voice-picked(v.number); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 12px;
+        Text { width: 28px; text: v.number; vertical-alignment: center; font-family: T.mono; font-size: 12px; font-weight: 700; color: root.on ? T.accent : T.text-3; }
+        Text { horizontal-stretch: 1; min-width: 0px; text: v.name; vertical-alignment: center; overflow: elide; font-size: 14px; font-weight: root.on ? 700 : 500; color: v.panel ? T.text-3 : root.on ? T.text : T.silk; }
+        if v.panel: Text { text: Lang.t("panel only"); vertical-alignment: center; font-size: 11px; color: T.text-3; }
+        if !v.panel: VerticalLayout {
+            alignment: center;
+            Mark {
+                d: "M12 3 L14.7 9 L21 9.6 L16.2 13.8 L17.7 20 L12 16.7 L6.3 20 L7.8 13.8 L3 9.6 L9.3 9 Z";
+                a11y: v.star ? Lang.t("Remove from favourites") : Lang.t("Add to favourites");
+                filled: v.star;
+                tint: v.star ? T.accent : #ffffff30;
+                clicked => { Play.star(v.number); }
+            }
+        }
+    }
+}
+
+component PresetKey inherits Rectangle {
+    in property <PresetCell> p;
+    border-radius: 10px;
+    visible: p.name != "";
+    background: p.chosen ? @linear-gradient(90deg, #FF9B4248, #FF9B4218) : ta.has-hover ? #ffffff14 : #ffffff08;
+    border-width: 1px;
+    border-color: p.chosen ? T.accent.with-alpha(0.7) : #ffffff0c;
+    accessible-role: button;
+    accessible-label: p.name;
+    accessible-action-default => { Play.preset-picked(p.index); }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { Play.preset-picked(p.index); } }
+    Text { x: 14px; y: 8px; width: parent.width - (p.own ? 50px : 28px); text: p.name; overflow: elide; font-size: 15px; font-weight: 650; color: T.text; }
+    Text { x: 14px; y: 29px; width: parent.width - (p.own ? 50px : 28px); text: p.about; overflow: elide; font-size: 12px; color: T.text-3; }
+    if p.own: Mark { x: parent.width - 34px; d: "M6 6 L18 18 M18 6 L6 18"; a11y: Lang.t("Delete set"); clicked => { Play.preset-removed(p.index); } }
+}
+
+/// One layer of the sound, on the glass.
+component Layer inherits Rectangle {
+    in property <SoundSlot> s;
+    in property <int> index;
+    property <bool> on: Play.own && index == Play.slot && s.used;
+    border-radius: 6px;
+    background: on ? @linear-gradient(90deg, #FF9B4236, #FF9B420c) : ta.has-hover ? #ffffff0c : transparent;
+    accessible-role: button;
+    accessible-label: s.label + ": " + s.name;
+    accessible-action-default => { Play.slot-picked(root.index); }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { Play.slot-picked(root.index); } }
+    if on: Rectangle { x: 0; width: 3px; height: parent.height - 10px; border-radius: 2px; background: T.accent; }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 8px;
+        Text { width: 68px; text: s.label; vertical-alignment: center; font-size: 12px; font-weight: 600; color: root.on ? T.accent : T.text-3; }
+        if s.number != "": Text { text: s.number; vertical-alignment: center; font-family: T.mono; font-size: 14px; font-weight: 700; color: T.accent; }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: s.used ? s.name : "+  " + s.name;
+            vertical-alignment: center;
+            overflow: elide;
+            font-size: s.used ? 16px : 13px;
+            font-weight: s.used ? 650 : 500;
+            color: s.used ? K.cream : ta.has-hover ? T.accent-hi : T.text-3;
+        }
+        if s.used && Play.own && root.index == 2: VerticalLayout { alignment: center; Stepper { middle: 46px; text: s.split; a11y: Lang.t("Left hand split"); step(d) => { Play.split(d); } } }
+        if s.used && Play.own: VerticalLayout { alignment: center; Stepper { middle: 44px; text: s.octave; a11y: Lang.t("Octave"); step(d) => { Play.octave(root.index, d); } } }
+        if s.used && Play.own && root.index > 0: VerticalLayout { alignment: center; Mark { d: "M6 6 L18 18 M18 6 L6 18"; a11y: Lang.t("Remove layer"); clicked => { Play.slot-removed(root.index); } } }
+        if s.used && Play.own && root.index == 0: Rectangle { width: 26px; }
+    }
+}
+
+/// Rhythm, recording, transposition and saving.
+component Band inherits Rectangle {
+    height: 50px;
+    border-radius: T.r-card;
+    background: @linear-gradient(180deg, #26221e, #171513);
+    border-width: 1px;
+    border-color: T.edge;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 8px;
+        Btn { horizontal-stretch: 0; text: Play.drumming ? Lang.t("Stop") : Lang.t("Rhythm"); primary: Play.drumming; clicked => { Play.rhythm-toggled(); } }
+        VerticalLayout { alignment: center; Stepper { height: 32px; middle: 100px; letters: 13px; text: Play.rhythm; a11y: Lang.t("Rhythm"); step(d) => { Play.rhythm-step(d); } } }
+        VerticalLayout { alignment: center; Stepper { height: 32px; middle: 62px; letters: 13px; text: Play.bpm + " BPM"; a11y: Lang.t("Tempo"); step(d) => { Play.bpm-step(d * 5); } } }
+        VerticalLayout { alignment: center; Rectangle { width: 1px; height: 24px; background: T.edge; } }
+        Btn { horizontal-stretch: 0; text: Play.recording ? Lang.t("Finish") : Lang.t("Record"); icon: Play.recording ? "M7 7 H17 V17 H7 Z" : "M12 6 A6 6 0 1 0 12 18 A6 6 0 1 0 12 6"; primary: Play.recording; clicked => { Play.record(); } }
+        if Play.has-take && !Play.recording: Btn { horizontal-stretch: 0; text: Play.replaying ? "Stop" : Lang.t("Play back"); clicked => { Play.replay(); } }
+        if Play.has-take && !Play.recording: Btn { horizontal-stretch: 0; text: Lang.t("Learn it"); clicked => { Play.learn-take(); } }
+        Text { horizontal-stretch: 1; min-width: 0px; text: Play.recording ? Lang.t("Recording, play now") : Play.take-text; vertical-alignment: center; overflow: elide; font-size: 12px; color: Play.recording ? T.accent : T.text-3; }
+        Text { text: Lang.t("Transpose"); vertical-alignment: center; font-size: 12px; color: T.text-3; }
+        VerticalLayout { alignment: center; Stepper { height: 32px; middle: 28px; letters: 13px; text: Play.transposition; a11y: Lang.t("Transpose"); step(d) => { Play.transpose(d); } } }
+        if Play.own: Btn { horizontal-stretch: 0; text: Lang.t("Save set"); clicked => { Play.saving = true; } }
+    }
+}
+
+component SaveBox inherits Rectangle {
+    background: #050403b8;
+    TouchArea { }
+    init => { name.focus(); }
+    function done() { Play.saving = false; Play.save(name.text); }
+    Rectangle {
+        width: 420px;
+        height: 178px;
+        border-radius: 16px;
+        background: @linear-gradient(180deg, #2b2621, #191613);
+        border-width: 1px;
+        border-color: #ffffff26;
+        VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            Text { text: Lang.t("Save set"); font-size: 20px; font-weight: 750; color: T.text; }
+            Rectangle {
+                height: 38px;
+                border-radius: T.r;
+                background: T.well;
+                border-width: 1px;
+                border-color: T.accent-lo;
+                name := TextInput {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    single-line: true;
+                    font-size: 15px;
+                    color: T.text;
+                    accepted => { root.done(); }
+                    key-pressed(e) => {
+                        if e.text == Key.Escape { Play.saving = false; return accept; }
+                        reject
+                    }
+                }
+                if name.text == "": Text { x: 12px; text: Lang.t("Name, e.g. My ballad"); font-size: 15px; color: T.text-3; }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Btn { text: Lang.t("Cancel"); clicked => { Play.saving = false; } }
+                Btn { text: Lang.t("Save"); primary: true; clicked => { root.done(); } }
+            }
+        }
+    }
+}
+
+component PlayPage inherits VerticalLayout {
+    /// height of the window
+    in property <length> room;
+    padding: 12px;
+    spacing: 10px;
+    Rectangle {
+        height: clamp(root.room * 0.33, 238px, 350px);
+        border-radius: 12px;
+        clip: true;
+        background: #15120f;
+        grille := Image {
+            y: 0;
+            width: parent.width;
+            height: parent.height - 158px;
+            source: @image-url("../../katana-studio/ui/art/haze-grille.png");
+            image-fit: cover;
+            horizontal-alignment: left;
+        }
+        Rectangle {
+            y: 0;
+            x: parent.width * 0.5;
+            width: parent.width * 0.5;
+            height: grille.height;
+            background: @linear-gradient(90deg, #0c090700, #0c0907d0 60%);
+        }
+        Text { x: parent.width - self.width - 44px; y: grille.height / 2 - 22px; text: Play.title; font-size: 26px; font-weight: 750; color: K.cream; }
+        if Play.own: Rectangle {
+            x: parent.width - self.width - 37px;
+            y: grille.height / 2 + 10px;
+            width: back.preferred-width + 14px;
+            height: 24px;
+            back := Text { text: Lang.t("Back to the panel voice"); font-size: 13px; font-weight: 600; color: bt.has-hover ? T.accent-hi : T.accent; }
+            bt := TouchArea { mouse-cursor: pointer; clicked => { Play.panel-voice(); } }
+        }
+        if !Play.own: Text { x: parent.width - self.width - 44px; y: grille.height / 2 + 13px; text: Lang.t("Choose a set or a voice below"); font-size: 13px; color: T.text-2; }
+        Metal {
+            x: 5px;
+            y: grille.height;
+            width: parent.width - 10px;
+            height: 153px;
+            finish: #4a4038;
+            Screw { x: 10px; y: 10px; }
+            Screw { x: 10px; y: parent.height - 19px; }
+            Screw { x: parent.width - 19px; y: 10px; }
+            Screw { x: parent.width - 19px; y: parent.height - 19px; }
+            HorizontalLayout {
+                padding-top: 18px;
+                padding-bottom: 18px;
+                padding-left: 30px;
+                padding-right: 26px;
+                spacing: 12px;
+                Glass {
+                    horizontal-stretch: 1;
+                    for s[i] in Play.slots: Layer {
+                        x: 6px;
+                        y: 6px + i * 35px;
+                        width: parent.width - 12px;
+                        height: 34px;
+                        s: s;
+                        index: i;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 0px;
+                    for k[i] in Play.knobs: VerticalLayout {
+                        alignment: center;
+                        BigKnob {
+                            width: clamp(root.width * 0.063, 70px, 92px);
+                            k: 1;
+                            tight-label: true;
+                            p: k;
+                            accent: T.accent;
+                            ink: Play.own ? #fff1d9 : #fff1d960;
+                            changed(v) => { if Play.own { Play.knob(i, v); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Band { }
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 12px;
+        Rectangle {
+            width: 206px;
+            border-radius: T.r-card;
+            background: @linear-gradient(180deg, #211e1b, #171513);
+            border-width: 1px;
+            border-color: T.edge;
+            Slide { x: 10px; y: 8px; each: 90px; names: [Lang.t("Sets"), Lang.t("Voices")]; chosen: Play.tab; picked(i) => { Play.tab-picked(i); } }
+            ScrollView {
+                x: 8px;
+                y: 54px;
+                width: parent.width - 16px;
+                height: parent.height - 62px;
+                content-width: self.visible-width;
+                VerticalLayout {
+                    alignment: start;
+                    for g[i] in Play.groups: BrowserItem { title: g.name; active: i == Play.group; clicked => { Play.group-picked(i); } }
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: T.r-card;
+            background: @linear-gradient(180deg, #211e1b, #171513);
+            border-width: 1px;
+            border-color: T.edge;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 14px;
+                    height: 36px;
+                    SearchField { horizontal-stretch: 1; text <=> Play.query; placeholder: Play.tab == 0 ? Lang.t("Search sets, e.g. strings") : Lang.t("Search voices, e.g. piano or 98"); edited(t) => { Play.search(t); } }
+                    Text { text: Play.found; vertical-alignment: center; font-size: 13px; color: T.text-3; }
+                }
+                if Play.tab == 1: ListView {
+                    vertical-stretch: 1;
+                    for r in Play.voices: Rectangle {
+                        property <length> w: (self.width - 24px) / 3;
+                        height: 38px;
+                        VoiceKey { x: 0; y: 1px; width: parent.w; height: 36px; v: r.a; }
+                        VoiceKey { x: parent.w + 6px; y: 1px; width: parent.w; height: 36px; v: r.b; }
+                        VoiceKey { x: 2 * (parent.w + 6px); y: 1px; width: parent.w; height: 36px; v: r.c; }
+                    }
+                }
+                if Play.tab == 0: ListView {
+                    vertical-stretch: 1;
+                    for r in Play.presets: Rectangle {
+                        property <length> w: (self.width - 28px) / 3;
+                        height: 60px;
+                        PresetKey { x: 0; y: 2px; width: parent.w; height: 53px; p: r.a; }
+                        PresetKey { x: parent.w + 8px; y: 2px; width: parent.w; height: 53px; p: r.b; }
+                        PresetKey { x: 2 * (parent.w + 8px); y: 2px; width: parent.w; height: 53px; p: r.c; }
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        height: clamp(root.room * 0.17, 112px, 190px);
+        border-radius: T.r-card;
+        clip: true;
+        KeyBed { height: parent.height; }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <SongCard> s;
+    callback clicked;
+    callback remove;
+    border-radius: 14px;
+    clip: true;
+    background: @linear-gradient(180deg, #26221e, #181513);
+    accessible-role: button;
+    accessible-label: s.title;
+    accessible-action-default => { root.clicked(); }
+    Image { x: 0; y: 0; width: parent.width; height: parent.height - 112px; source: s.cover; image-fit: cover; }
+    Rectangle { x: 0; y: parent.height - 172px; height: 60px; background: @linear-gradient(0deg, #26221e, #26221e00); }
+    Text { x: 18px; y: parent.height - 122px; width: parent.width - 36px; text: s.title; overflow: elide; font-size: 20px; font-weight: 750; color: T.text; }
+    Text { x: 18px; y: parent.height - 95px; width: parent.width - 36px; text: s.author; overflow: elide; font-size: 13px; color: T.text-2; }
+    HorizontalLayout {
+        x: 18px;
+        y: parent.height - 64px;
+        height: 18px;
+        spacing: 9px;
+        if s.level > 0: Level { level: s.level; }
+        Text { text: s.level-text; vertical-alignment: center; font-size: 13px; font-weight: 600; color: T.text-2; }
+    }
+    Text { x: parent.width - self.width - 18px; y: parent.height - 62px; text: s.length; font-family: T.mono; font-size: 12px; font-weight: 700; color: T.text-3; }
+    Rectangle {
+        x: 18px;
+        y: parent.height - 30px;
+        width: parent.width - 36px;
+        height: 6px;
+        border-radius: 3px;
+        background: #00000080;
+        clip: true;
+        Rectangle { x: 0; width: parent.width * s.done / max(1, s.total); border-radius: 3px; background: @linear-gradient(90deg, #1FA65A, #5BEB97); }
+    }
+    Rectangle {
+        border-radius: 14px;
+        border-width: ta.has-hover || s.chosen ? 2px : 1px;
+        border-color: ta.has-hover ? T.accent-hi : s.chosen ? T.accent : #ffffff1c;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    if s.own: Mark { x: parent.width - 36px; y: 10px; d: "M5 7 H19 M10 7 V4 H14 V7 M7 7 L8 20 H16 L17 7"; a11y: Lang.t("Delete song"); tint: white; clicked => { root.remove(); } }
+}
+
+component SongsPage inherits Rectangle {
+    property <int> across: max(2, floor((self.width - 24px) / 290px));
+    property <length> w: (self.width - 48px - (across - 1) * 18px) / across;
+    property <length> top: clamp(root.height * 0.27, 180px, 260px);
+    property <length> h: 236px;
+    function tell() { Songs.sized(root.width - 48px, root.top, root.w, root.h - 112px); }
+    init => { tell(); }
+    changed width => { tell(); }
+    changed height => { tell(); }
+    // what to do next, first
+    Rectangle {
+        x: 24px;
+        y: 20px;
+        width: parent.width - 48px;
+        height: root.top;
+        border-radius: 16px;
+        clip: true;
+        background: #15110d;
+        Image { width: parent.width; height: parent.height; source: Songs.wide; image-fit: fill; }
+        Rectangle { background: @linear-gradient(90deg, #100c09f0 0%, #100c09b0 34%, #100c0900 72%); }
+        VerticalLayout {
+            x: 36px;
+            y: 0;
+            width: 520px;
+            height: parent.height;
+            alignment: center;
+            spacing: 6px;
+            Text { text: Songs.title; font-size: 38px; font-weight: 800; color: T.text; }
+            Text { text: Songs.step; font-size: 16px; font-weight: 500; color: K.cream; }
+            Rectangle { height: 12px; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 18px;
+                PlayKey { on: false; clicked => { Songs.open(Songs.current); } }
+                Ring { value: Songs.done; size: 46px; letters: 12px; tint: T.led-green; }
+            }
+        }
+        Rectangle { border-radius: 16px; border-width: 1px; border-color: #ffffff20; }
+    }
+    Slide { x: 24px; y: root.top + 32px; each: 104px; names: Songs.groups; chosen: Songs.group; picked(i) => { Songs.group-picked(i); } }
+    HorizontalLayout {
+        x: 24px;
+        y: root.top + 34px;
+        width: parent.width - 48px;
+        height: 36px;
+        spacing: 16px;
+        Rectangle { width: Songs.groups.length * 104px + 6px; }
+        Text { horizontal-stretch: 1; min-width: 0px; text: Songs.note; horizontal-alignment: right; vertical-alignment: center; overflow: elide; font-size: 13px; color: T.text-3; }
+        Btn { horizontal-stretch: 0; text: Lang.t("Add a MIDI file"); icon: Icons.plus; clicked => { Songs.add(); } }
+    }
+    ScrollView {
+        x: 0;
+        y: root.top + 84px;
+        width: parent.width;
+        height: parent.height - self.y;
+        content-width: self.visible-width;
+        content-height: ceil(Songs.cards.length / root.across) * (root.h + 18px) + 12px;
+        for s[i] in Songs.cards: Card {
+            x: 24px + mod(i, root.across) * (root.w + 18px);
+            y: floor(i / root.across) * (root.h + 18px);
+            width: root.w;
+            height: root.h;
+            s: s;
+            clicked => { Songs.open(s.index); }
+            remove => { Songs.remove(s.index); }
+        }
+    }
+}
+
+export component KeysWindow inherits Window {
+    title: "Haze Keys";
+    icon: @image-url("art/icon.png");
+    preferred-width: 1360px;
+    preferred-height: 860px;
+    min-width: 1120px;
+    min-height: 700px;
+    background: #100e0d;
+    default-font-family: T.display;
+    default-font-size: 13px;
+    /// 0 Graj, 1 Utwory, 2 Nauka, 3 Ustawienia; no page until the app listens to what pages tell it
+    in property <int> page: -1;
+    in property <string> device;
+    callback page-picked(int);
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == " " && root.page == 2 {
+                if Learn.result { Learn.go-on(); } else { Learn.toggle(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    VerticalLayout {
+        // placed by hand: the pages read the window's height, so it must not depend on them
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        Rectangle {
+            height: T.bar-h;
+            background: @linear-gradient(180deg, #1b1815, #0f0d0c);
+            Rectangle { y: parent.height - 1px; height: 1px; background: #000000; }
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 18px;
+                HorizontalLayout {
+                    spacing: 9px;
+                    VerticalLayout { alignment: center; Image { width: 36px; height: 36px; source: @image-url("art/brand-tile.svg"); } }
+                    HorizontalLayout {
+                        spacing: 5px;
+                        Text { text: "Haze"; font-size: 22px; font-weight: 800; color: T.text; vertical-alignment: center; }
+                        Text { text: "Keys"; font-size: 22px; font-weight: 500; color: T.accent; vertical-alignment: center; }
+                    }
+                }
+                VerticalLayout { alignment: center; Rectangle { width: 1px; height: 26px; background: T.edge; } }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 4px;
+                        SubTab { pad: 16px; icon: "M3 5 H21 V19 H3 Z M9 5 V19 M15 5 V19 M7.5 5 V13 M16.5 5 V13"; text: Lang.t("Play"); active: root.page == 0; clicked => { root.page-picked(0); } }
+                        SubTab { pad: 16px; icon: "M9 18 V5 L20 3 V16 M9 18 A3 3 0 1 1 3 18 A3 3 0 1 1 9 18 M20 16 A3 3 0 1 1 14 16 A3 3 0 1 1 20 16"; text: Lang.t("Songs"); active: root.page == 1; clicked => { root.page-picked(1); } }
+                        SubTab { pad: 16px; icon: "M12 3 A9 9 0 1 0 21 12 M12 8 A4 4 0 1 0 16 12 M12 12 L20 4"; text: Lang.t("Learn"); active: root.page == 2; clicked => { root.page-picked(2); } }
+                        SubTab { pad: 16px; icon: "M4 7 H20 M4 12 H20 M4 17 H20 M9 5 V9 M15 10 V14 M7 15 V19"; text: Lang.t("Settings"); active: root.page == 3; clicked => { root.page-picked(3); } }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 34px;
+                        width: dev.preferred-width;
+                        border-radius: 17px;
+                        background: #00000060;
+                        border-width: 1px;
+                        border-color: T.edge;
+                        dev := HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 16px;
+                            spacing: 8px;
+                            VerticalLayout { alignment: center; Lamp { c: T.led-green; lit: root.device != ""; size: 11px; } }
+                            Text { text: root.device != "" ? root.device : Lang.t("Connect the Yamaha with a USB cable and turn it on"); vertical-alignment: center; font-weight: 600; color: root.device != "" ? T.text : T.text-3; }
+                        }
+                    }
+                }
+            }
+        }
+        if root.page == 0: PlayPage { vertical-stretch: 1; room: root.height; }
+        if root.page == 1: SongsPage { vertical-stretch: 1; }
+        if root.page == 2: LearnPage { vertical-stretch: 1; room: root.height; }
+        if root.page == 3: OptionsPage { vertical-stretch: 1; }
+    }
+    if Play.saving && root.page == 0: SaveBox { width: root.width; height: root.height; }
+}
