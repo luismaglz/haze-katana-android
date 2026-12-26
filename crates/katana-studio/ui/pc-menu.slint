@@ -1,0 +1,74 @@
+// Right-click menu of a slot on the PC mode strip. A press outside closes it.
+import { T } from "theme.slint";
+import { Icon, Icons } from "widgets.slint";
+import { ChainSlot } from "types.slint";
+
+component Row inherits Rectangle {
+    in property <string> text;
+    in property <string> key;
+    in property <string> icon;
+    in property <bool> enabled: true;
+    in property <bool> danger;
+    callback clicked;
+    height: 30px;
+    border-radius: 5px;
+    background: ta.has-hover && enabled ? (danger ? #7a1f24 : T.fill-press) : transparent;
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 10px;
+        spacing: 9px;
+        VerticalLayout { alignment: center; Icon { d: root.icon; size: 16px; tint: root.enabled ? T.text-2 : T.text-3; } }
+        Text { horizontal-stretch: 1; text: root.text; color: root.enabled ? T.text : T.text-3; font-size: 13px; font-weight: 500; vertical-alignment: center; }
+        Text { text: root.key; color: T.text-3; font-size: 11.5px; vertical-alignment: center; }
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component SlotMenu inherits Rectangle {
+    in property <length> at-x;
+    in property <length> at-y;
+    in property <ChainSlot> slot;
+    in property <bool> dual;
+    in property <bool> second-mic;
+    /// the rack of a newer Haze: only look
+    in property <bool> locked;
+    callback close;
+    callback act(string);
+    callback toggle;
+    callback replace;
+    callback second-amp;
+    callback mic;
+    property <bool> effect: slot.kind < 2;
+    TouchArea {
+        pointer-event(e) => { if e.kind == PointerEventKind.down { root.close(); } }
+    }
+    Rectangle {
+        x: clamp(root.at-x, 6px, root.width - self.width - 6px);
+        // the strip is at the bottom of the window: the menu opens upwards there
+        y: max(6px, root.at-y + self.height > root.height - 6px ? root.at-y - self.height : root.at-y);
+        width: 248px;
+        height: body.preferred-height;
+        border-radius: 9px;
+        background: #211f1d;
+        border-width: 1px;
+        border-color: #ffffff2c;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #000000b0;
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 6px;
+            spacing: 1px;
+            Text { height: 24px; text: "  " + (root.slot.detail != "" && root.effect ? root.slot.detail : root.slot.title); color: T.accent; font-size: 12.5px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+            if root.effect: Row { icon: Icons.power; text: root.slot.on ? "Bypass" : "Switch on"; key: "Enter"; clicked => { root.close(); root.toggle(); } }
+            if root.slot.kind < 8: Row { icon: Icons.gear; text: "Replace…"; enabled: !root.locked; clicked => { root.close(); root.replace(); } }
+            if root.effect: Row { icon: Icons.plus; text: "Duplicate"; key: "Ctrl+D"; enabled: root.slot.can-copy && !root.locked; clicked => { root.close(); root.act("copy"); } }
+            if root.effect || root.slot.kind == 2 || root.slot.kind == 3 || root.slot.kind == 8: Row { icon: Icons.chevron-left; text: "Move earlier"; key: "Alt+←"; enabled: !root.locked; clicked => { root.close(); root.act("earlier"); } }
+            if root.effect || root.slot.kind == 2 || root.slot.kind == 3 || root.slot.kind == 8: Row { icon: Icons.chevron-right; text: "Move later"; key: "Alt+→"; enabled: !root.locked; clicked => { root.close(); root.act("later"); } }
+            if root.effect: Row { icon: Icons.trash; danger: true; text: root.slot.katana ? "Take off the chain" : "Remove"; key: "Del"; enabled: !root.locked; clicked => { root.close(); root.act("remove"); } }
+            if root.slot.kind >= 8: Row { icon: Icons.trash; danger: true; text: "Remove the split"; key: "Del"; enabled: !root.locked; clicked => { root.close(); root.act("remove"); } }
+            if root.slot.kind == 2 || root.slot.kind == 4: Row { icon: root.dual ? Icons.trash : Icons.plus; danger: root.dual; text: root.dual ? "Remove amp B" : "Add a second amp"; enabled: !root.locked; clicked => { root.close(); root.second-amp(); } }
+            if root.slot.kind == 3: Row { icon: root.second-mic ? Icons.trash : Icons.plus; danger: root.second-mic; text: root.second-mic ? "Remove the second mic" : "Add a second mic"; enabled: !root.locked; clicked => { root.close(); root.mic(); } }
+        }
+    }
+}

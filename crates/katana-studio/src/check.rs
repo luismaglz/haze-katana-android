@@ -20,7 +20,7 @@ const VIEWS: &[(&str, &[&str], &[(&str, &str)])] = &[
     // Check that the disabled Modern model's hint clears the strip at minimum window size.
     (
         "rig-model-hint",
-        &["--size", "1280x780", "--hover", "875,470"],
+        &["--size", "1280x780", "--hover", "875,194"],
         &[],
     ),
     ("rig-eq", &["--tab", "5"], &[]),
@@ -71,8 +71,18 @@ const VIEWS: &[(&str, &[&str], &[(&str, &str)])] = &[
         ],
     ),
     ("practice-amp", &[], &[("HAZE_PAGE", "6")]),
+    // Jam must fit the minimum window
     (
-        "practice-looper",
+        "practice-small",
+        &["--size", "1280x780"],
+        &[
+            ("HAZE_PC_MODE", "1"),
+            ("HAZE_PAGE", "6"),
+            ("HAZE_FAKE_PRACTICE", "1"),
+        ],
+    ),
+    (
+        "practice-drums",
         &[],
         &[
             ("HAZE_PC_MODE", "1"),
@@ -82,7 +92,7 @@ const VIEWS: &[(&str, &[&str], &[(&str, &str)])] = &[
         ],
     ),
     (
-        "practice-trainer",
+        "practice-mixer",
         &[],
         &[
             ("HAZE_PC_MODE", "1"),
@@ -92,7 +102,7 @@ const VIEWS: &[(&str, &[&str], &[(&str, &str)])] = &[
         ],
     ),
     (
-        "practice-mixer",
+        "practice-sound",
         &[],
         &[
             ("HAZE_PC_MODE", "1"),
@@ -102,14 +112,18 @@ const VIEWS: &[(&str, &[&str], &[(&str, &str)])] = &[
         ],
     ),
     (
-        "practice-sound",
+        "practice-recorder",
         &[],
         &[
             ("HAZE_PC_MODE", "1"),
-            ("HAZE_PAGE", "6"),
-            ("HAZE_FAKE_PRACTICE", "1"),
-            ("HAZE_PRACTICE_TAB", "4"),
+            ("HAZE_PAGE", "8"),
+            ("HAZE_FAKE_STUDIO", "1"),
         ],
+    ),
+    (
+        "practice-midi",
+        &[],
+        &[("HAZE_PC_MODE", "1"), ("HAZE_PAGE", "9")],
     ),
     ("ir-library", &[], &[("HAZE_IR_LIB", "1")]),
     ("ir-library-amps", &[], &[("HAZE_IR_LIB", "2")]),
@@ -125,7 +139,8 @@ pub fn fixture(root: &Path) -> std::io::Result<()> {
     let mut lib = Library::open(root)?;
     let panel = Panel::new();
     let mut ids = vec![];
-    for t in TEMPLATES {
+    // PC rigs are not part of it: the library views stay as they were
+    for t in TEMPLATES.iter().filter(|t| t.studio().is_none()) {
         ids.push(lib.add_patch(t.build(&panel), "fixture", t.blurb)?.0);
     }
     // fixed dates: the table shows them, and the goldens must not change with the clock

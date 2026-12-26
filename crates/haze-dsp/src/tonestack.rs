@@ -65,6 +65,17 @@ pub const MARSHALL: StackParts = StackParts {
     c2: 22e-9,
     c3: 22e-9,
 };
+/// Bass amp: the Bassman network with a smaller bass pot and larger caps, flat in the lows at noon
+/// and with 9 dB of bass knob at 80 Hz.
+pub const BASS: StackParts = StackParts {
+    r1: 250e3,
+    r2: 250e3,
+    r3: 25e3,
+    r4: 56e3,
+    c1: 500e-12,
+    c2: 68e-9,
+    c3: 33e-9,
+};
 /// Modern high gain (5150 / Rectifier family): tighter lows, more treble range.
 pub const MODERN: StackParts = StackParts {
     r1: 250e3,

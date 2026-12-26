@@ -14,9 +14,18 @@ pub struct Template {
     /// card artwork colour
     pub hue: u32,
     build: fn(&mut Rig),
+    /// The PC side of the rig (rack, chain order, second amp) as a preset stores it. Only
+    /// built-in gear: nothing that needs a file.
+    pc: Option<&'static str>,
 }
 
 impl Template {
+    /// The Studio document of a PC rig, None for one the amp plays by itself.
+    pub fn studio(&self) -> Option<serde_json::Value> {
+        self.pc
+            .map(|pc| serde_json::from_str(pc).expect("starter rig document"))
+    }
+
     pub fn build(&self, panel: &Panel) -> Patch {
         let mut r = Rig {
             p: Patch::default(),
@@ -166,6 +175,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Clean",
         blurb: "Sparkling clean with light compression, chorus shimmer and a plate tail.",
         hue: 0x3FC8E0,
+        pc: None,
         build: |r| {
             r.amp(CLEAN, false, [30, 45, 55, 62, 58, 55]);
             r.on(Node::Fx, "COMP");
@@ -180,6 +190,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Crunch",
         blurb: "Edge-of-breakup crunch pushed by a blues overdrive into spring reverb.",
         hue: 0x4C8DFF,
+        pc: None,
         build: |r| {
             r.amp(CRUNCH, false, [42, 50, 60, 55, 50, 55]);
             r.booster("BLUES DRIVE", 40, 0, 60);
@@ -191,6 +202,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Crunch",
         blurb: "Hot crunch with a T-Scream in front, analog slapback and a small room.",
         hue: 0xFF9F1C,
+        pc: None,
         build: |r| {
             r.amp(CRUNCH, true, [65, 55, 62, 58, 55, 52]);
             r.booster("T-SCREAM", 20, 10, 70);
@@ -203,6 +215,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Lead",
         blurb: "Singing lead: Turbo OD, wide chorus, long digital repeats and hall.",
         hue: 0xA070FF,
+        pc: None,
         build: |r| {
             r.amp(LEAD, false, [75, 55, 58, 60, 62, 50]);
             r.booster("TURBO OD", 30, 5, 65);
@@ -216,6 +229,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Hi-Gain",
         blurb: "Tight high gain: clean boost style screamer, gate and a dry room.",
         hue: 0xFF3B4E,
+        pc: None,
         build: |r| {
             r.amp(BROWN, true, [85, 58, 40, 62, 60, 50]);
             r.booster("T-SCREAM", 0, 20, 80);
@@ -228,6 +242,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Ambient",
         blurb: "Volume swells into modulated repeats and a long hall wash.",
         hue: 0x2FD69A,
+        pc: None,
         build: |r| {
             r.amp(CLEAN, true, [35, 50, 50, 55, 50, 52]);
             r.on(Node::Mod, "SLOW GEAR");
@@ -240,6 +255,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Clean",
         blurb: "Snappy clean with touch wah and compression for tight rhythm work.",
         hue: 0xFFC23A,
+        pc: None,
         build: |r| {
             r.amp(CLEAN, false, [25, 45, 58, 62, 60, 55]);
             r.on(Node::Mod, "T.WAH");
@@ -253,6 +269,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Clean",
         blurb: "Bright clean, tremolo, tape slap and a drenched spring tank.",
         hue: 0x00E5FF,
+        pc: None,
         build: |r| {
             r.amp(CLEAN, false, [35, 48, 52, 66, 60, 55]);
             r.on(Node::Mod, "TREMOLO");
@@ -265,6 +282,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Hi-Gain",
         blurb: "Thick fuzz into a brown amp with dark analog echoes.",
         hue: 0xD8742A,
+        pc: None,
         build: |r| {
             r.amp(BROWN, false, [55, 65, 45, 50, 45, 52]);
             r.booster("MUFF FUZZ", 70, -5, 55);
@@ -277,6 +295,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Acoustic",
         blurb: "Acoustic simulation with gentle compression, chorus and a hall.",
         hue: 0xB9B2A4,
+        pc: None,
         build: |r| {
             r.amp(ACOUSTIC, false, [30, 45, 50, 55, 50, 55]);
             r.on(Node::Fx, "COMP");
@@ -289,6 +308,7 @@ pub const TEMPLATES: &[Template] = &[
         style: "Lead",
         blurb: "Slash live: Les Paul neck pickup into a cranked Marshall, mids forward, eighth echo at 80 BPM, arena hall. Single coils? Switch FX on.",
         hue: 0xC8402A,
+        pc: None,
         build: |r| {
             // CHAIN 3-1: the guitar sim (FX) sits ahead of the amp, where pickups would
             r.chain(2);
@@ -320,6 +340,110 @@ pub const TEMPLATES: &[Template] = &[
             r.prm("Patch_1", "PRM_REVERB_HICUT", 9);
             // long notes must ring out: the gate only catches the hiss between phrases
             r.gate(12);
+        },
+    },
+    // ---- rigs for the PC engine: they use what the amp has no place for
+    Template {
+        name: "Twin Horizons",
+        style: "PC · Clean",
+        blurb: "PC engine: a clean amp beside a crunch one, panned wide, into rack chorus and plate.",
+        hue: 0x5BC0EB,
+        pc: Some(
+            r#"{"version":2,
+            "blocks":[
+                {"id":1,"enabled":true,"kind":"modulation","model":0,"values":[600,40,28]},
+                {"id":2,"enabled":true,"kind":"reverb","model":4,"values":[1800,65,20]}],
+            "dual":{"settings":{"voicing":3,"gain":32,"bass":45,"middle":55,"treble":55,"volume":50,
+                "a_level":0,"b_level":-2,"a_pan":-60,"b_pan":60,"delay":90}}}"#,
+        ),
+        build: |r| {
+            r.amp(CLEAN, false, [30, 45, 52, 58, 55, 62]);
+        },
+    },
+    Template {
+        name: "Split Stack",
+        style: "PC · Hi-Gain",
+        blurb: "PC engine: brown and lead amps side by side, a tight boost in front, delay behind both.",
+        hue: 0xE5484D,
+        pc: Some(
+            r#"{"version":2,
+            "blocks":[
+                {"id":1,"enabled":true,"kind":"drive","model":0,"values":[12,55,65],"pre":true},
+                {"id":2,"enabled":true,"kind":"delay","model":7,"values":[420,25,18]},
+                {"id":3,"enabled":true,"kind":"reverb","model":1,"values":[900,65,10]}],
+            "dual":{"settings":{"voicing":4,"gain":62,"bass":55,"middle":55,"treble":55,"volume":50,
+                "a_level":1,"b_level":1,"a_pan":-70,"b_pan":70,"delay":60}}}"#,
+        ),
+        build: |r| {
+            r.amp(BROWN, false, [62, 55, 48, 58, 55, 55]);
+            r.gate(40);
+        },
+    },
+    Template {
+        name: "Echo Before Cab",
+        style: "PC · Crunch",
+        blurb: "PC engine: a short echo between the amp and its cabinet, so the speaker softens it.",
+        hue: 0xF5A524,
+        pc: Some(
+            r#"{"version":2,
+            "blocks":[
+                {"id":1,"enabled":true,"kind":"delay","model":8,"values":[115,18,28]},
+                {"id":2,"enabled":true,"kind":"reverb","model":3,"values":[2200,65,18]}],
+            "order":{"loop":[1],"main":[2]}}"#,
+        ),
+        build: |r| {
+            r.amp(CRUNCH, false, [52, 52, 60, 55, 52, 52]);
+        },
+    },
+    Template {
+        name: "Drive Ladder",
+        style: "PC · Crunch",
+        blurb: "PC engine: compressor and two gentle drives stacked in the rack, EQ after the amp.",
+        hue: 0x9BD655,
+        pc: Some(
+            r#"{"version":2,
+            "blocks":[
+                {"id":1,"enabled":true,"kind":"compressor","model":0,"values":[-22,3,3],"pre":true},
+                {"id":2,"enabled":true,"kind":"drive","model":1,"values":[30,50,55],"pre":true},
+                {"id":3,"enabled":true,"kind":"drive","model":2,"values":[35,48,50],"pre":true},
+                {"id":4,"enabled":true,"kind":"eq","model":0,"values":[-2,2,1]},
+                {"id":5,"enabled":true,"kind":"reverb","model":1,"values":[900,65,14]}]}"#,
+        ),
+        build: |r| {
+            r.amp(CLEAN, false, [45, 50, 58, 55, 52, 42]);
+        },
+    },
+    Template {
+        name: "Slow Tide",
+        style: "PC · Ambient",
+        blurb: "PC engine: long echoes into chorus into a very long hall, an order the amp does not have.",
+        hue: 0x6E7BF2,
+        pc: Some(
+            r#"{"version":2,
+            "blocks":[
+                {"id":1,"enabled":true,"kind":"delay","model":9,"values":[650,48,35]},
+                {"id":2,"enabled":true,"kind":"modulation","model":0,"values":[350,60,40]},
+                {"id":3,"enabled":true,"kind":"reverb","model":3,"values":[6500,70,40]}],
+            "order":{"main":[1,2,3]}}"#,
+        ),
+        build: |r| {
+            r.amp(CLEAN, true, [32, 48, 50, 54, 50, 52]);
+        },
+    },
+    Template {
+        name: "Bass Stage",
+        style: "PC · Bass",
+        blurb: "PC engine: tube bass head into an 8x10, a compressor in front and a little less low mid behind. The amp itself plays a clean.",
+        hue: 0x7D8F86,
+        pc: Some(
+            r#"{"version":2,
+            "blocks":[
+                {"id":1,"enabled":true,"kind":"compressor","model":0,"values":[-24,4,8],"pre":true},
+                {"id":2,"enabled":true,"kind":"eq","model":0,"values":[1,-2,1]}],
+            "voicing":7}"#,
+        ),
+        build: |r| {
+            r.amp(CLEAN, false, [40, 55, 48, 50, 45, 62]);
         },
     },
 ];

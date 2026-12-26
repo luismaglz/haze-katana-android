@@ -3,7 +3,7 @@
 // controls. The model comes from Rust (`PcFxUi`), which owns ranges and value texts; the page
 // only reports "control n of card c moved to v".
 import { T } from "theme.slint";
-import { Btn } from "widgets.slint";
+import { Btn, Icons } from "widgets.slint";
 import { Pick } from "parts.slint";
 
 export struct PcCtl {
@@ -228,6 +228,7 @@ export component PcFxPage inherits VerticalLayout {
     in property <int> bpm;
     callback toggled(int);
     callback set(int, int, float);
+    callback back;
     padding: 12px;
     spacing: 12px;
     HorizontalLayout {
@@ -235,7 +236,7 @@ export component PcFxPage inherits VerticalLayout {
         VerticalLayout {
             spacing: 2px;
             Text {
-                text: "PC FX";
+                text: "Global FX";
                 color: T.text;
                 font-family: T.display;
                 font-size: 24px;
@@ -243,12 +244,14 @@ export component PcFxPage inherits VerticalLayout {
             }
             Text {
                 text: root.engine
-                    ? "Effects the amp can't do, after the patch's chain. Rhythm follows the practice tempo (" + root.bpm + " BPM)."
+                    ? "Effects the amp can't do, after the patch's chain and on every preset. Rhythm follows the practice tempo (" + root.bpm + " BPM)."
                     : "Start the PC engine to hear these. Settings are kept.";
                 color: T.text-3;
                 font-size: 12px;
             }
         }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; text: "Back to the rig"; icon: Icons.chevron-left; clicked => { root.back(); } } }
     }
     for row in 2: HorizontalLayout {
         spacing: 12px;

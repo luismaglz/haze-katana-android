@@ -27,10 +27,10 @@ const KIT_P: [P; 6] = [
 /// fader position of 0 dB
 pub const UNITY: i32 = 71;
 pub const USER_SLOTS: usize = 4;
-/// Practice page tabs: Drums, Looper, Trainer, Mixer, Sound.
-pub const TABS: i32 = 5;
-/// The Mixer tab, the only one with meters.
-pub const TAB_MIXER: i32 = 3;
+/// Practice page tabs: Jam, Drums, Mixer, Sound.
+pub const TABS: i32 = 4;
+/// The tabs with meters.
+pub const TABS_METERS: [i32; 2] = [0, 2];
 
 fn ch_param(i: usize) -> P {
     match i {
@@ -95,7 +95,7 @@ pub struct PracticeCfg {
     pub nam: String,
     /// the TONE3000 intro was shown once (the terms ask for it before the first sign-in)
     pub t3k_seen: bool,
-    /// Practice page tab: 0 Drums, 1 Looper, 2 Trainer, 3 Mixer, 4 Sound
+    /// Practice page tab: 0 Jam, 1 Drums, 2 Mixer, 3 Sound
     pub tab: i32,
 }
 
@@ -163,7 +163,8 @@ impl PracticeCfg {
                 ("fills", Some(n)) => c.fills = n.clamp(0, 3),
                 ("slot", Some(n)) => c.slot = n.clamp(0, USER_SLOTS as i32 - 1) as usize,
                 ("t3k", Some(n)) => c.t3k_seen = n != 0,
-                ("tab", Some(n)) => c.tab = n.clamp(0, TABS - 1),
+                // "tab" was the five-tab layout before Jam: not read, so everyone starts on Jam
+                ("view", Some(n)) => c.tab = n.clamp(0, TABS - 1),
                 ("ir", _) => c.ir = v.trim().to_string(),
                 ("nam", _) => c.nam = v.trim().to_string(),
                 ("mix", _) => list::<i32>(v)
@@ -232,7 +233,7 @@ impl PracticeCfg {
                 join(&mut rows.iter().map(|r| format!("{r:08x}")))
             );
         }
-        txt += &format!("tab={}\n", self.tab);
+        txt += &format!("view={}\n", self.tab);
         let _ = std::fs::write(root.join("practice.conf"), txt);
     }
 
@@ -258,23 +259,27 @@ impl PracticeCfg {
         }
     }
 
-    /// Click on a user cell: `v` < 0 cycles rest → normal → accent → ghost → rest.
-    pub fn cell(&mut self, row: usize, step: usize, v: i32) {
+    /// Put stroke `v` (0 rest, 1 ghost, 2 normal, 3 accent) on the steps `from`..=`to` of a user
+    /// row, in either direction.
+    pub fn paint(&mut self, row: usize, from: usize, to: usize, v: u32) {
         if !self.user() || row >= USER_ROWS.len() {
             return;
         }
+        let last = self.ulen[self.slot] as usize - 1;
         let r = &mut self.users[self.slot][row];
-        let next = if v < 0 {
-            match dp::row_cell(*r, step) {
-                0 => 2,
-                2 => 3,
-                3 => 1,
-                _ => 0,
-            }
-        } else {
-            v.clamp(0, 3) as u32
-        };
-        *r = dp::row_set(*r, step, next);
+        for step in from.min(to)..=from.max(to).min(last) {
+            *r = dp::row_set(*r, step, v);
+        }
+    }
+
+    /// Start editing the shown preset in the first empty user slot, the current one first.
+    /// With all of them taken nothing changes: the UI asks which one may go.
+    pub fn copy_to_free(&mut self) {
+        let free = |s: &usize| self.users[*s] == [0; 8];
+        if let Some(s) = std::iter::once(self.slot).chain(0..USER_SLOTS).find(free) {
+            self.slot = s;
+            self.copy_to_user();
+        }
     }
 
     /// Start editing the shown preset in the current user slot.
@@ -435,7 +440,7 @@ impl PracticeUi {
     }
 
     /// Mixer meters at 30 Hz: instant rise, ~300 ms fall, writes only when a bar moves. The
-    /// peaks are always taken (so they do not pile up), drawn only while the Mixer tab shows.
+    /// peaks are always taken (so they do not pile up), drawn only while a tab with meters shows.
     pub fn meters(&mut self, m: &Meters, visible: bool) {
         let peaks = [
             Meters::take_peak(&m.gtr_peak),
@@ -510,9 +515,15 @@ mod tests {
         c.fills = 0;
         c.ulen[2] = 12;
         c.tab = 3;
-        c.cell(0, 5, -1);
-        c.cell(0, 5, -1);
-        assert_eq!(dp::row_cell(c.users[2][0], 5), 3, "rest → normal → accent");
+        c.paint(0, 5, 3, 3);
+        let row = |c: &PracticeCfg| {
+            (0..12)
+                .map(|s| dp::row_cell(c.users[2][0], s))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(row(&c), [0, 0, 0, 3, 3, 3, 0, 0, 0, 0, 0, 0]);
+        c.paint(0, 4, 99, 0);
+        assert_eq!(row(&c), [0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0]);
         c.save(&root);
         assert_eq!(PracticeCfg::load(&root), c);
         let _ = std::fs::remove_dir_all(&root);
@@ -524,7 +535,7 @@ mod tests {
             pattern: 8,
             ..PracticeCfg::default()
         };
-        c.cell(0, 0, 0);
+        c.paint(0, 0, 0, 0);
         assert_eq!(c.pattern, 8, "presets are read-only");
         c.slot = 3;
         c.copy_to_user();
@@ -534,5 +545,21 @@ mod tests {
         assert!((0..16)
             .step_by(4)
             .all(|s| dp::row_cell(c.users[3][0], s) > 0));
+    }
+
+    #[test]
+    fn a_copy_never_replaces_a_pattern_unasked() {
+        let mut c = PracticeCfg {
+            pattern: 8,
+            ..PracticeCfg::default()
+        };
+        let mine = c.users[0];
+        c.copy_to_free();
+        assert_eq!((c.user(), c.slot), (true, 1), "U1 is taken, U2 is free");
+        assert_eq!((c.users[0], c.users[1]), (mine, dp::groove_rows(8, 0).0));
+        c.users = [mine; USER_SLOTS];
+        c.pattern = 8;
+        c.copy_to_free();
+        assert_eq!((c.pattern, c.users), (8, [mine; USER_SLOTS]));
     }
 }

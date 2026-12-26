@@ -40,6 +40,21 @@ fn dump(frame: &Frame, tag: &str, w: u32, h: u32) {
     }
 }
 
+/// Memory of the process (PSS) once the decoded originals of src/photo.rs are gone.
+fn memory(name: &str) {
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    slint::platform::update_timers_and_animations();
+    let kb = std::fs::read_to_string("/proc/self/smaps_rollup")
+        .ok()
+        .and_then(|t| {
+            let line = t.lines().find(|l| l.starts_with("Pss:"))?;
+            line.split_whitespace().nth(1)?.parse::<f32>().ok()
+        });
+    if let Some(kb) = kb {
+        println!("{name:<36} {:>5.1} MB", kb / 1024.0);
+    }
+}
+
 pub fn run(lib: katana_core::Library, w: u32, h: u32) {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
     slint::platform::set_platform(Box::new(Offscreen(window.clone()))).expect("platform");
@@ -108,7 +123,7 @@ pub fn run(lib: katana_core::Library, w: u32, h: u32) {
                 let t = i as f32 / 399.0;
                 let position = slint::LogicalPosition::new(
                     fw * (0.06 + 0.88 * t),
-                    fh * (0.28 + 0.10 * (t * 9.0).sin()),
+                    fh - 130.0 + 100.0 * (t * 9.0).sin(),
                 );
                 win.dispatch_event(WindowEvent::PointerMoved { position });
             }),
@@ -119,7 +134,8 @@ pub fn run(lib: katana_core::Library, w: u32, h: u32) {
     {
         let win = window.clone();
         let (fw, fh) = (w as f32, h as f32);
-        let y = fh * 0.32;
+        // the name of a pedal, above its footswitch: the chain ends above the footer
+        let y = fh - 117.0;
         let before: Vec<String> = ui
             .get_pedals()
             .iter()
@@ -178,6 +194,7 @@ pub fn run(lib: katana_core::Library, w: u32, h: u32) {
             }
         );
     }
+    memory("memory before the Practice page");
     // 4. page changes: whole-window repaint
     {
         let u = ui.as_weak();
@@ -188,6 +205,68 @@ pub fn run(lib: katana_core::Library, w: u32, h: u32) {
             Box::new(move |i| u.upgrade().unwrap().invoke_page_picked([0, 1, 6][i % 3])),
             &window,
         );
+    }
+    // Practice while everything runs: loop progress and three meters move each frame (30 Hz in the
+    // app), the drum step every fourth
+    for (tab, name) in [
+        (0, "practice: Jam, all running"),
+        (1, "practice: Drums, all running"),
+        (2, "practice: Mixer, all running"),
+    ] {
+        ui.invoke_page_picked(6);
+        ui.invoke_practice_tab_picked(tab);
+        ui.set_audio_running(true);
+        ui.set_drum_on(true);
+        ui.set_loop_state(2);
+        frame.draw(&window);
+        let u = ui.as_weak();
+        report(
+            &mut frame,
+            name,
+            300,
+            Box::new(move |i| {
+                let ui = u.upgrade().unwrap();
+                ui.set_loop_progress(i as f32 / 300.0);
+                ui.set_drum_step((i / 4 % 16) as i32);
+                let bus = ui.get_mix_bus();
+                for k in 0..3 {
+                    let mut r = bus.row_data(k).unwrap();
+                    r.peak = 0.5 + 0.3 * ((i + k * 7) as f32 * 0.4).sin();
+                    bus.set_row_data(k, r);
+                }
+            }),
+            &window,
+        );
+        memory("  memory");
+    }
+    // HAZE_PC_MODE=1: every piece of the strip on the stage in turn. The pictures of src/photo.rs
+    // are made here, so this is their cost and what they keep in memory
+    if std::env::var_os("HAZE_PC_MODE").is_some() {
+        ui.invoke_page_picked(0);
+        let u = ui.as_weak();
+        report(
+            &mut frame,
+            "PC mode: next gear on the stage",
+            60,
+            Box::new(move |i| {
+                let ui = u.upgrade().unwrap();
+                let slots = ui.get_chain_slots();
+                if let Some(s) = slots.row_data(i % slots.row_count().max(1)) {
+                    if s.kind < 6 {
+                        ui.invoke_slot_clicked(s.kind, s.index, s.section);
+                    }
+                }
+            }),
+            &window,
+        );
+        if let Ok(s) = std::fs::read_to_string("/proc/self/status") {
+            for l in s
+                .lines()
+                .filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS"))
+            {
+                println!("{l}");
+            }
+        }
     }
 }
 

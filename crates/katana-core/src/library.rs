@@ -39,6 +39,9 @@ pub struct Tone {
     pub model: Model,
     /// block key → hex bytes
     pub blocks: BTreeMap<String, String>,
+    /// Opaque PC-only document. Never part of the patch sent over MIDI or exported to TSL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio: Option<serde_json::Value>,
     #[serde(skip)]
     pub patch: Patch,
 }
@@ -123,7 +126,7 @@ impl Tone {
             .map(|(k, b)| (k.to_string(), hex(b)))
             .collect();
     }
-    fn load_patch(&mut self) {
+    pub(crate) fn load_patch(&mut self) {
         let mut p = Patch::new(self.model);
         for (k, v) in &self.blocks {
             if let Some(i) = self.model.block_index(k) {
@@ -240,6 +243,17 @@ impl Library {
         origin: &str,
         memo: &str,
     ) -> io::Result<(String, bool)> {
+        self.add_with_studio(patch, origin, memo, None)
+    }
+
+    /// Save a copy together with its PC effects in the same atomic write.
+    pub fn add_with_studio(
+        &mut self,
+        patch: Patch,
+        origin: &str,
+        memo: &str,
+        studio: Option<serde_json::Value>,
+    ) -> io::Result<(String, bool)> {
         if let Some(t) = self.find_by_content(&patch) {
             return Ok((t.id.clone(), false));
         }
@@ -254,6 +268,7 @@ impl Library {
             created: ts,
             modified: ts,
             model: patch.model(),
+            studio,
             blocks: BTreeMap::new(),
             patch,
         };
@@ -452,6 +467,60 @@ impl Library {
         let origin = format!("TSL · {}", ls.name);
         self.import_liveset(ls, &origin, &mut rep)?;
         Ok(rep)
+    }
+
+    /// Import a `.haze` file (see `preset`): the report and the files its presets play. A preset is
+    /// a duplicate only when its PC data is the same too.
+    pub fn import_haze_file(
+        &mut self,
+        path: &Path,
+    ) -> io::Result<(ImportReport, Vec<crate::preset::Asset>)> {
+        let bad = |e: String| io::Error::new(io::ErrorKind::InvalidData, e);
+        if fs::metadata(path)?.len() > crate::preset::MAX_BYTES {
+            return Err(bad("too large for a preset file".into()));
+        }
+        let file = crate::preset::parse(&fs::read(path)?).map_err(bad)?;
+        let assets = crate::preset::assets(&file.tones);
+        let mut rep = ImportReport::default();
+        let mut ids = vec![];
+        for mut t in file.tones {
+            rep.patches += 1;
+            let hash = t.patch.content_hash();
+            let same = |o: &&Tone| o.patch.content_hash() == hash && o.studio == t.studio;
+            if let Some(o) = self.tones.iter().find(same) {
+                rep.duplicates += 1;
+                ids.push(o.id.clone());
+                continue;
+            }
+            // ids and dates belong to this library
+            t.id = new_id(hash ^ self.tones.len() as u64);
+            while self.tone(&t.id).is_some() {
+                t.id = new_id(hash ^ self.tones.len() as u64);
+            }
+            t.name = t.patch.name();
+            t.favorite = false;
+            t.created = now();
+            t.modified = t.created;
+            t.origin = format!("HAZE · {}", file.name);
+            t.sync_blocks();
+            self.write_tone(&t)?;
+            rep.new_tones += 1;
+            ids.push(t.id.clone());
+            self.tones.push(t);
+        }
+        self.reindex();
+        // several presets come as a set; importing it again changes nothing
+        if ids.len() > 1 && !(self.setlists.iter()).any(|s| s.name == file.name && s.tones == ids) {
+            self.add_setlist(&file.name, SetlistKind::Setlist, ids)?;
+            rep.setlists += 1;
+        }
+        Ok((rep, assets))
+    }
+
+    /// Whole presets with their PC data (see `preset`).
+    pub fn export_haze(&self, name: &str, ids: &[String], path: &Path) -> io::Result<()> {
+        let tones: Vec<&Tone> = ids.iter().filter_map(|i| self.tone(i)).collect();
+        atomic_write(path, &crate::preset::write(name, &tones)?)
     }
 
     pub fn export_tsl(&self, name: &str, ids: &[String], path: &Path) -> io::Result<()> {

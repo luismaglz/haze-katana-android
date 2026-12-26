@@ -1,0 +1,821 @@
+number	msb	lsb	program	name
+1	0	115	1	Live! Concert Grand Piano
+2	0	112	1	Stereo Grand Piano
+3				Octave Piano
+4	0	112	2	Bright Piano
+5	8	96	113	S.Art Lite Harpsichord
+6	0	112	7	Harpsichord
+7				Octave Harpsichord
+8	0	112	4	Honky Tonk Piano
+9	0	112	3	MIDI Grand Piano
+10	0	113	3	CP80
+11				Piano & Strings
+12				Piano Pad
+13	0	118	5	Cool! Suitcase Electric Piano
+14	0	118	6	Jazz Chorus Electric Piano
+15	0	120	5	Phase Electric Piano
+16	0	119	5	Cool! Tremolo Electric Piano
+17	0	121	5	Cool! Electric Piano
+18	0	117	5	Stage Electric Piano
+19	0	114	5	Cool! Galaxy Electric Piano
+20	0	113	6	Hyper Tines
+21				Tiny Electric Piano
+22	0	112	5	Funky Electric Piano
+23	0	112	6	DX Modern Electric Piano
+24	0	114	6	Venus Electric Piano
+25				Electric Piano Pad
+26	0	112	8	Clavi
+27	0	113	8	Wah Clavi
+28	104	54	17	Progressive Rock Organ
+29	104	51	17	Jazz Lead Organ
+30	104	55	17	Gospel Shout Organ
+31	104	44	17	Hard Rock Organ
+32	104	53	17	Clean Amp Organ
+33	104	52	17	Jazz Swish Organ
+34	104	48	17	Jazz Light Organ
+35	104	56	17	Gospel Worship Organ
+36	104	58	17	8feet Organ
+37	104	59	17	White Bar Organ
+38	0	118	19	Cool! Organ
+39	0	117	19	Cool! Rotor Organ
+40	0	112	17	Jazz Organ 1
+41	104	49	17	Jazz Organ 1 + Rotary Fast
+42	0	113	17	Jazz Organ 2
+43	104	50	17	Jazz Organ 2 + Rotary Fast
+44	0	112	19	Rock Organ
+45	0	120	19	Octave Shift Organ
+46	0	114	19	Purple Organ
+47	104	57	17	Itende Organ
+48	0	112	18	Click Organ
+49	0	116	17	Bright Organ
+50	0	127	19	Theater Organ
+51	0	121	20	16' + 2' Organ
+52	0	120	20	16' + 4' Organ
+53				Full Organ
+54	0	113	20	Chapel Organ
+55	0	112	20	Pipe Organ
+56	0	112	21	Reed Organ
+57	0	112	22	Musette Accordion
+58	0	113	22	Traditional Accordion
+59	0	113	24	Bandoneon
+60	0	112	23	Sweet! Harmonica
+61	0	113	23	Modern Harp
+62	0	114	23	Blues Harp
+63	0	115	23	Harmonica
+64	8	96	1	S.Art Lite Nylon Guitar Harmonics
+65	8	96	2	S.Art Lite Steel Guitar Harmonics
+66	8	97	1	S.Art Lite Nylon Guitar Slide
+67	8	97	2	S.Art Lite Steel Guitar Slide
+68	8	96	6	S.Art Lite Distortion Guitar
+69	0	116	25	Dynamic Nylon Guitar
+70	0	118	30	Dynamic Overdriven
+71	0	121	31	Dynamic Distortion Guitar
+72	0	122	25	Nylon Guitar
+73	0	112	25	Classical Guitar
+74	104	25	26	Steel Guitar
+75	0	112	26	Folk Guitar
+76	0	112	27	Jazz Guitar
+77				Octave Jazz Guitar
+78	0	117	28	60s Clean Guitar
+79	0	113	26	12 Strings Guitar
+80	0	112	28	Clean Guitar
+81	0	127	28	Wah Guitar
+82	0	113	27	Octave Guitar
+83	0	112	29	Muted Guitar
+84	0	112	30	Overdriven Guitar
+85	0	112	31	Distortion Guitar
+86	0	127	31	Wah Distortion Guitar
+87	8	96	18	S.Art Lite Slap Bass
+88	0	116	34	Dynamic Electric Bass
+89	0	112	34	Finger Bass
+90	0	112	33	Acoustic Bass
+91	0	112	35	Pick Bass
+92	0	112	36	Fretless Bass
+93	0	112	37	Slap Bass
+94	104	20	88	Multi Saw Bass
+95	104	18	88	Deep Sub
+96	0	118	40	DX100 Bass
+97	0	119	40	Ramp Bass
+98	0	120	40	Dark Core Bass
+99	0	119	39	Fat Lo Bass
+100	0	122	40	Bleep Bass
+101	0	121	40	Funk Bass
+102	0	112	39	Synth Bass
+103	0	113	39	Hi-Q Bass
+104	0	113	40	Dance Bass
+105	8	96	50	S.Art Lite Strings
+106	0	117	50	Live! Strings
+107	104	23	49	Studio Strings
+108	0	112	49	Strings
+109	0	112	50	Chamber Strings
+110	0	115	50	Marcato Strings
+111	0	113	50	Slow Strings
+112				Octave Strings
+113				Orchestra Section
+114				Orchestra Tutti
+115	0	112	45	Tremolo Strings
+116	0	112	51	Synth Strings
+117	0	112	46	Pizzicato Strings
+118	0	116	46	Orchestra Pizzicato Strings
+119				Octave Pizzicato Strings
+120	0	113	41	Sweet! Violin
+121	0	112	41	Violin
+122	0	112	43	Cello
+123				Strings Session
+124	0	112	44	Contrabass
+125	0	112	47	Harp
+126				Octave Harp
+127	0	112	56	Orchestra Hit
+128				Orchestra Hit & Timpani
+129	8	96	57	S.Art Lite Brass Section
+130	0	117	63	Live!Brass
+131	0	112	62	Brass Section
+132	0	113	62	Big Band Brass
+133	0	116	62	Octave Brass
+134				Ballroom Brass
+135				Jazz Brass Section
+136				Jazz Section
+137				Brass Tutti
+138				Orchestra Brass
+139	0	113	56	Brass Hit
+140	0	113	63	80s Brass
+141				Fat Synth Brass
+142	0	119	62	Mellow Horns
+143	0	115	63	Funky Brass
+144	0	114	63	Techno Brass
+145	0	112	63	Synth Brass
+146	0	115	57	Sweet! Trumpet
+147	0	117	58	Sweet! Trombone
+148	0	112	57	Trumpet
+149	0	127	57	Distortion Trumpet
+150	0	112	58	Trombone
+151	0	113	58	Trombone Section
+152				Trumpet & Trombone
+153	0	112	60	Muted Trumpet
+154	0	112	61	French Horn
+155				Octave French Horns
+156	0	112	59	Tuba
+157	8	96	83	S.Art Lite Tenor Sax
+158	0	117	67	Sweet! Tenor Sax
+159	0	113	65	Sweet! Soprano Sax
+160	0	122	67	Sax Section
+161	0	116	66	Small Sax Section
+162				Ballroom Sax Ensemble
+163				Sax & Trombone
+164	0	112	67	Tenor Sax
+165	0	112	66	Alto Sax
+166	0	112	65	Soprano Sax
+167	0	112	68	Baritone Sax
+168	0	114	67	Breathy Tenor Sax
+169	0	112	72	Clarinet
+170	0	112	69	Oboe
+171	0	112	70	English Horn
+172	0	112	71	Bassoon
+173	0	116	72	Woodwind Ensemble
+174	8	96	74	S.Art Lite Flute
+175	0	114	74	Sweet! Flute
+176	0	115	74	Sweet! Classical Flute
+177	0	113	76	Sweet! Pan Flute
+178	0	112	74	Flute
+179				Flute & Clarinet
+180	0	112	73	Piccolo
+181	0	112	76	Pan Flute
+182	0	112	75	Recorder
+183	0	112	80	Ocarina
+184	104	20	91	Gemini
+185	104	21	91	Hands Up!
+186	0	104	82	RS Saw Lead 1
+187	0	106	82	RS Saw Lead 2
+188	0	114	84	RS Dist Lead
+189	0	127	81	RS Dual Square
+190	0	107	82	RS Ramp Lead
+191	0	108	82	RS Tech Saw
+192	0	119	85	RS Quack Lead
+193	0	109	82	RS Dual Saw
+194	0	105	82	RS Sync 1
+195	0	119	88	RS Sync 2
+196	104	5	85	Bright Decay
+197	0	112	81	Square Lead
+198	0	112	82	Sawtooth Lead
+199	0	112	88	Under Heim
+200	0	112	85	Portatone
+201				Itende Synth
+202	0	115	82	Analogon 1
+203	0	119	82	Fargo 1
+204	104	53	82	Analogon 2
+205	104	54	82	Fargo 2
+206	0	112	86	Voice Lead
+207	0	121	82	Funky Lead
+208				Octave Lead
+209				Wah Square Lead
+210				Resonance Lead
+211				Quack Lead
+212				5th Wah Lead
+213				Super 5th Lead
+214	0	120	123	Noise
+215	8	96	56	S.Art Lite Shoo Bee Doo Bah
+216	8	96	55	S.Art Lite Gospel Choir
+217	8	97	55	S.Art Lite Da Ba Scat
+218	0	112	53	Choir
+219	104	12	54	Gospel Hmm
+220	104	13	54	Gospel Wow
+221	0	113	53	Vocal Ensemble
+222	0	112	55	Air Choir
+223				Octave Choir
+224	0	112	54	Vox Humana
+225	0	116	99	Dynamic Chime
+226	104	24	91	Punchy Chordz
+227	0	126	90	RS Analog Pad
+228	0	123	90	RS Synth Pad
+229	0	113	92	RS Warm Pad
+230	0	116	91	RS Short Resonance
+231	0	124	90	RS Noise Pad
+232	0	125	90	RS Tekno Man
+233	0	118	89	Sweet Heaven
+234	0	121	89	Dream Heaven
+235	0	113	89	Symbiont
+236	0	112	99	Stardust
+237	0	112	92	Xenon Pad
+238	0	112	95	Equinox
+239	0	112	89	Fantasia
+240	0	113	90	Dark Moon
+241	0	112	101	Brightness
+242	0	113	101	Bell Pad
+243	0	112	106	Banjo
+244	0	0	111	Fiddle
+245	0	124	57	Trompeta Banda
+246	0	119	58	Trombon Banda
+247	0	0	110	Bagpipe
+248	0	0	16	Dulcimer 1
+249	0	35	16	Dulcimer 2
+250	0	96	16	Cimbalom
+251				Tremolo Cimbalom
+252	0	96	105	Tambra
+253	0	121	16	Santur
+254	0	97	108	Kanoon
+255	0	98	106	Oud
+256	0	96	106	Rabab
+257	0	0	109	Kalimba
+258	0	113	21	Harmonium 1 (Single Reed)
+259	0	114	21	Harmonium 2 (Double Reed)
+260	0	115	21	Harmonium 3 (Triple Reed)
+261	0	114	105	Tanpura
+262	0	0	105	Sitar 1
+263	0	32	105	Detuned Sitar
+264	0	35	105	Sitar 2
+265	0	0	112	Shehnai
+266	0	96	112	Pungi
+267	0	117	74	Bansuri
+268	0	97	106	Gopichant
+269	0	116	117	Tabla
+270	0	115	111	Er Hu
+271	0	118	74	Di Zi
+272	0	116	106	Pi Pa
+273	0	113	108	Gu Zheng
+274	0	40	47	Yang Qin
+275				Tremolo Yang Qin
+276	0	120	111	Morin Khuur
+277	0	124	74	Suling
+278	0	0	107	Shamisen
+279	0	0	108	Koto
+280	0	96	108	Taisho-kin
+281	0	97	112	Hichiriki
+282	0	112	12	Vibraphone
+283	0	113	12	Jazz Vibes
+284	0	112	13	Marimba
+285				Tremolo Marimba
+286	0	112	14	Xylophone
+287				Tremolo Xylophone
+288	0	112	115	Steel Drums
+289				Tremolo Steel Drums
+290	0	112	9	Celesta
+291	0	112	11	Music Box
+292	0	112	15	Tubular Bells
+293	0	112	48	Timpani
+294				Timpani Roll
+295	127	0	88	Power Kit
+296	127	0	1	Standard Kit 1
+297	127	0	2	Standard Kit 2
+298	127	0	9	Room Kit
+299	127	0	17	Rock Kit
+300	127	0	25	Electronic Kit
+301	127	0	65	House Kit
+302	127	0	59	T8 Kit
+303	127	0	60	T9 Kit
+304	127	0	26	Analog Kit
+305	127	0	113	Dance Kit
+306	127	0	33	Jazz Kit
+307	127	0	41	Brush Kit
+308	127	0	49	Symphony Kit
+309	126	0	1	SFX Kit 1
+310	126	0	2	SFX Kit 2
+311	126	0	21	Bass Drum Kit
+312	126	0	22	Reverse Bass Drum Kit
+313	126	0	125	China Kit 1
+314	127	0	127	China Kit 2
+315	126	0	55	Standard Kit 1 + Indonesian Kit 1
+316	126	0	56	Standard Kit 1 + Indonesian Kit 2
+317	126	0	57	Standard Kit 1 + Indonesian Kit 3
+318	126	0	40	Indian Kit 1
+319	126	0	115	Indian Kit 2
+320	126	0	37	Arabic Kit
+321	126	0	52	African Big Kit
+322	126	0	41	Cuban Kit
+323				Concerto
+324				Chambers
+325				Pizzicato Strings
+326				Latin Rock
+327				Brass Section 1
+328				Brass Section 2
+329				Funk Brass
+330				Piano Chord
+331				Piano Ballad
+332				Piano Arpeggio
+333				Hybrid
+334				Synth Sequence
+335				Guitarist
+336				Strum
+337				Pickin'
+338				Spanish
+339				Synth Chords
+340				Funky Clavi
+341				Reggae Organ
+342				Harpeggio
+343				Analog Sequence
+344				Sawtooth
+345				Percussion Arpeggio
+346				Trill
+347				Club Beat
+348				R & B Loop
+349				Club Adds
+350				Samba
+351				Indian
+352				Arabic
+353				Finger Bass Left
+354				Combo Jazz Left
+355				Paul's Bass Left
+356				Trance Bass Left
+357				Acid Bass Left
+358				Piano Ballad Left
+359				Salsa Piano Left
+360				Piano Arpeggio Left
+361				Guitar Arpeggio Left
+362				Strum Left
+363	0	0	1	Grand Piano
+364	0	1	1	Grand Piano KSP
+365	0	18	1	Mellow Grand Piano
+366	0	40	1	Piano Strings
+367	0	41	1	Dream
+368	0	0	2	Bright Piano
+369	0	1	2	Bright Piano KSP
+370	0	0	3	Electric Grand Piano
+371	0	1	3	Electric Grand Piano KSP
+372	0	32	3	Detuned CP80
+373	0	40	3	Layered CP 1
+374	0	41	3	Layered CP 2
+375	0	0	4	Honky Tonk Piano
+376	0	1	4	Honky Tonk Piano KSP
+377	0	0	5	Electric Piano 1
+378	0	1	5	Electric Piano 1 KSP
+379	0	18	5	Mellow Electric Piano
+380	0	32	5	Chorus Electric Piano 1
+381	0	40	5	Hard Electric Piano
+382	0	45	5	Velocity Crossfade Electric Piano 1
+383	0	64	5	60s Electric Piano
+384	0	0	6	Electric Piano 2
+385	0	1	6	Electric Piano 2 KSP
+386	0	32	6	Chorus Electric Piano 2
+387	0	33	6	DX Electric Piano Hard
+388	0	34	6	DX Legend Electric Piano
+389	0	40	6	DX Phase Electric Piano
+390	0	41	6	DX + Analog Electric Piano
+391	0	42	6	DX Koto Electric Piano
+392	0	45	6	Velocity Crossfade Electric Piano 2
+393	0	0	7	Harpsichord 1
+394	0	1	7	Harpsichord KSP
+395	0	25	7	Harpsichord 2
+396	0	35	7	Harpsichord 3
+397	0	0	8	Clavi
+398	0	1	8	Clavi KSP
+399	0	27	8	Clavi Wah
+400	0	64	8	Pulse Clavi
+401	0	65	8	Pierce Clavi
+402	0	0	9	Celesta
+403	0	0	10	Glockenspiel
+404	0	0	11	Music Box 1
+405	0	64	11	Music Box 2
+406	0	0	12	Vibraphone
+407	0	1	12	Vibraphone KSP
+408	0	45	12	Hard Vibraphone
+409	0	0	13	Marimba
+410	0	1	13	Marimba KSP
+411	0	64	13	Sine Marimba
+412	0	97	13	Balimba
+413	0	98	13	Log Drums
+414	0	0	14	Xylophone
+415	0	0	15	Tubular Bells
+416	0	96	15	Church Bells
+417	0	97	15	Carillon
+418	0	0	17	Drawbar Organ 1
+419	0	32	17	Detuned Drawbar Organ
+420	0	33	17	60s Drawbar Organ 1
+421	0	34	17	60s Drawbar Organ 2
+422	0	35	17	70s Drawbar Organ 1
+423	0	36	17	Drawbar Organ 2
+424	0	37	17	60s Drawbar Organ 3
+425	0	38	17	Even Bar Organ
+426	0	40	17	16 + 2'2/3 Organ
+427	0	64	17	Organ Bass
+428	0	65	17	70s Drawbar Organ 2
+429	0	66	17	Cheezy Organ
+430	0	67	17	Drawbar Organ 3
+431	0	0	18	Percussive Organ 1
+432	0	24	18	70s Percussive Organ
+433	0	32	18	Detuned Percussive Organ
+434	0	33	18	Light Organ
+435	0	37	18	Percussive Organ 2
+436	0	0	19	Rock Organ
+437	0	64	19	Rotary Organ
+438	0	65	19	Slow Rotary Organ
+439	0	66	19	Fast Rotary Organ
+440	0	0	20	Church Organ 1
+441	0	32	20	Church Organ 3
+442	0	35	20	Church Organ 2
+443	0	40	20	Notre Dame
+444	0	64	20	Organ Flute
+445	0	65	20	Tremolo Organ Flute
+446	0	0	21	Reed Organ
+447	0	40	21	Puff Organ
+448	0	0	22	Accordion
+449	0	32	22	Accord It
+450	0	0	23	Harmonica 1
+451	0	32	23	Harmonica 2
+452	0	0	24	Tango Accordion 1
+453	0	64	24	Tango Accordion 2
+454	0	0	25	Nylon Guitar 1
+455	0	16	25	Nylon Guitar 2
+456	0	25	25	Nylon Guitar 3
+457	0	43	25	Velocity Guitar Harmonics
+458	0	96	25	Ukulele
+459	0	0	26	Steel Guitar 1
+460	0	16	26	Steel Guitar 2
+461	0	35	26	12 Strings Guitar
+462	0	40	26	Nylon & Steel Guitar
+463	0	41	26	Steel Guitar with Body Sound
+464	0	96	26	Mandolin
+465	0	0	27	Jazz Guitar
+466	0	18	27	Mellow Guitar
+467	0	32	27	Jazz Amp
+468	0	0	28	Clean Guitar
+469	0	32	28	Chorus Guitar
+470	0	0	29	Muted Guitar
+471	0	40	29	Funk Guitar 1
+472	0	41	29	Muted Steel Guitar
+473	0	43	29	Funk Guitar 2
+474	0	45	29	Jazz Man
+475	0	0	30	Overdriven Guitar
+476	0	43	30	Guitar Pinch
+477	0	0	31	Distortion Guitar
+478	0	40	31	Feedback Guitar 1
+479	0	41	31	Feedback Guitar 2
+480	0	0	32	Guitar Harmonics 1
+481	0	65	32	Guitar Feedback
+482	0	66	32	Guitar Harmonics 2
+483	0	0	33	Acoustic Bass
+484	0	40	33	Jazz Rhythm
+485	0	45	33	Velocity Crossfade Upright Bass
+486	0	0	34	Finger Bass 1
+487	0	18	34	Finger Bass Dark
+488	0	27	34	Flange Bass
+489	0	40	34	Bass & Distorted Electric Guitar
+490	0	43	34	Finger Slap Bass
+491	0	45	34	Finger Bass 2
+492	0	65	34	Modulated Bass
+493	0	0	35	Pick Bass
+494	0	28	35	Muted Pick Bass
+495	0	0	36	Fretless Bass 1
+496	0	32	36	Fretless Bass 2
+497	0	33	36	Fretless Bass 3
+498	0	34	36	Fretless Bass 4
+499	0	96	36	Synth Fretless
+500	0	97	36	Smooth Fretless
+501	0	0	37	Slap Bass 1
+502	0	27	37	Resonant Slap
+503	0	32	37	Punch Thumb Bass
+504	0	0	38	Slap Bass 2
+505	0	43	38	Velocity Switch Slap
+506	0	0	39	Synth Bass 1
+507	0	18	39	Synth Bass 1 Dark
+508	0	20	39	Fast Resonant Bass
+509	0	24	39	Acid Bass
+510	0	35	39	Clavi Bass
+511	0	40	39	Techno Synth Bass
+512	0	64	39	Orbiter
+513	0	65	39	Square Bass
+514	0	66	39	Rubber Bass
+515	0	96	39	Hammer
+516	0	0	40	Synth Bass 2
+517	0	6	40	Mellow Synth Bass
+518	0	12	40	Sequenced Bass
+519	0	18	40	Click Synth Bass
+520	0	19	40	Synth Bass 2 Dark
+521	0	32	40	Smooth Synth Bass
+522	0	40	40	Modular Synth Bass
+523	0	41	40	DX Bass
+524	0	64	40	X Wire Bass
+525	0	0	41	Violin
+526	0	8	41	Slow Violin
+527	0	0	42	Viola
+528	0	0	43	Cello
+529	0	0	44	Contrabass
+530	0	0	45	Tremolo Strings
+531	0	8	45	Slow Tremolo Strings
+532	0	40	45	Suspense Strings
+533	0	0	46	Pizzicato Strings
+534	0	0	47	Orchestral Harp
+535	0	0	48	Timpani
+536	0	0	49	Strings 1
+537	0	3	49	Stereo Strings
+538	0	8	49	Slow Strings
+539	0	24	49	Arco Strings
+540	0	35	49	60s Strings
+541	0	40	49	Orchestra 1
+542	0	41	49	Orchestra 2
+543	0	42	49	Tremolo Orchestra
+544	0	45	49	Velocity Strings
+545	0	0	50	Strings 2
+546	0	3	50	Stereo Slow Strings
+547	0	8	50	Legato Strings
+548	0	40	50	Warm Strings
+549	0	41	50	Kingdom
+550	0	64	50	70s Strings
+551	0	65	50	Strings 3
+552	0	0	51	Synth Strings 1
+553	0	27	51	Resonant Strings
+554	0	64	51	Synth Strings 4
+555	0	65	51	Synth Strings 5
+556	0	0	52	Synth Strings 2
+557	0	0	53	Choir Aahs 1
+558	0	3	53	Stereo Choir
+559	0	32	53	Mellow Choir
+560	0	16	53	Choir Aahs 2
+561	0	40	53	Choir Strings
+562	0	0	54	Voice Oohs
+563	0	0	55	Synth Voice 1
+564	0	40	55	Synth Voice 2
+565	0	41	55	Choral
+566	0	64	55	Analog Voice
+567	0	0	56	Orchestra Hit 1
+568	0	35	56	Orchestra Hit 2
+569	0	64	56	Impact
+570	0	0	57	Trumpet 1
+571	0	16	57	Trumpet 2
+572	0	17	57	Bright Trumpet
+573	0	32	57	Warm Trumpet
+574	0	0	58	Trombone 1
+575	0	18	58	Trombone 2
+576	0	0	59	Tuba 1
+577	0	16	59	Tuba 2
+578	0	0	60	Muted Trumpet
+579	0	0	61	French Horn 1
+580	0	6	61	French Horn Solo
+581	0	32	61	French Horn 2
+582	0	37	61	Horn Orchestra
+583	0	0	62	Brass Section 1
+584	0	35	62	Trumpet & Trombone Section
+585	0	40	62	Brass Section 2
+586	0	41	62	High Brass
+587	0	42	62	Mellow Brass
+588	0	0	63	Synth Brass 1
+589	0	12	63	Quack Brass
+590	0	20	63	Resonant Synth Brass
+591	0	24	63	Poly Brass
+592	0	27	63	Synth Brass 3
+593	0	32	63	Jump Brass
+594	0	45	63	Analog Velocity Brass 1
+595	0	64	63	Analog Brass 1
+596	0	0	64	Synth Brass 2
+597	0	18	64	Soft Brass
+598	0	40	64	Synth Brass 4
+599	0	41	64	Choir Brass
+600	0	45	64	Analog Velocity Brass 2
+601	0	64	64	Analog Brass 2
+602	0	0	65	Soprano Sax
+603	0	0	66	Alto Sax
+604	0	40	66	Sax Section
+605	0	43	66	Hyper Alto Sax
+606	0	0	67	Tenor Sax 1
+607	0	40	67	Breathy Tenor Sax
+608	0	41	67	Soft Tenor Sax
+609	0	64	67	Tenor Sax 2
+610	0	0	68	Baritone Sax
+611	0	0	69	Oboe
+612	0	0	70	English Horn
+613	0	0	71	Bassoon
+614	0	0	72	Clarinet
+615	0	0	73	Piccolo
+616	0	0	74	Flute
+617	0	0	75	Recorder
+618	0	0	76	Pan Flute
+619	0	0	77	Blown Bottle
+620	0	0	78	Shakuhachi
+621	0	0	79	Whistle
+622	0	0	80	Ocarina
+623	0	0	81	Square Lead 1
+624	0	6	81	Square Lead 2
+625	0	8	81	LM Square
+626	0	18	81	Hollow
+627	0	19	81	Shroud
+628	0	64	81	Mellow
+629	0	65	81	Solo Sine
+630	0	66	81	Sine Lead
+631	0	0	82	Sawtooth Lead 1
+632	0	6	82	Sawtooth Lead 2
+633	0	8	82	Thick Sawtooth
+634	0	18	82	Dynamic Sawtooth
+635	0	19	82	Digital Sawtooth
+636	0	20	82	Big Lead
+637	0	24	82	Heavy Synth
+638	0	25	82	Waspy Synth
+639	0	40	82	Pulse Sawtooth
+640	0	41	82	Dr. Lead
+641	0	45	82	Velocity Lead
+642	0	96	82	Sequenced Analog
+643	0	0	83	Calliope Lead
+644	0	65	83	Pure Lead
+645	0	0	84	Chiff Lead
+646	0	64	84	Rubby
+647	0	0	85	Charang Lead
+648	0	64	85	Distorted Lead
+649	0	65	85	Wire Lead
+650	0	0	86	Voice Lead
+651	0	24	86	Synth Aahs
+652	0	64	86	Vox Lead
+653	0	0	87	Fifths Lead
+654	0	35	87	Big Five
+655	0	0	88	Bass & Lead
+656	0	16	88	Big & Low
+657	0	64	88	Fat & Perky
+658	0	65	88	Soft Whirl
+659	0	0	89	New Age Pad
+660	0	64	89	Fantasy
+661	0	0	90	Warm Pad
+662	0	16	90	Thick Pad
+663	0	17	90	Soft Pad
+664	0	18	90	Sine Pad
+665	0	64	90	Horn Pad
+666	0	65	90	Rotary Strings
+667	0	0	91	Poly Synth Pad
+668	0	64	91	Poly Pad 80
+669	0	65	91	Click Pad
+670	0	66	91	Analog Pad
+671	0	67	91	Square Pad
+672	0	0	92	Choir Pad
+673	0	64	92	Heaven
+674	0	66	92	Itopia
+675	0	67	92	CC Pad
+676	0	0	93	Bowed Pad
+677	0	64	93	Glacier
+678	0	65	93	Glass Pad
+679	0	0	94	Metallic Pad
+680	0	64	94	Tine Pad
+681	0	65	94	Pan Pad
+682	0	0	95	Halo Pad
+683	0	0	96	Sweep Pad
+684	0	20	96	Shwimmer
+685	0	27	96	Converge
+686	0	64	96	Polar Pad
+687	0	66	96	Celestial
+688	0	0	97	Rain
+689	0	45	97	Clavi Pad
+690	0	64	97	Harmo Rain
+691	0	65	97	African Wind
+692	0	66	97	Carib
+693	0	0	98	Sound Track
+694	0	27	98	Prologue
+695	0	64	98	Ancestral
+696	0	0	99	Crystal
+697	0	12	99	Synth Drum Comp
+698	0	14	99	Popcorn
+699	0	18	99	Tiny Bells
+700	0	35	99	Round Glockenspiel
+701	0	40	99	Glockenspiel Chimes
+702	0	41	99	Clear Bells
+703	0	42	99	Chorus Bells
+704	0	64	99	Synth Mallet
+705	0	65	99	Soft Crystal
+706	0	66	99	Loud Glockenspiel
+707	0	67	99	Christmas Bells
+708	0	68	99	Vibraphone Bells
+709	0	69	99	Digital Bells
+710	0	70	99	Air Bells
+711	0	71	99	Bell Harp
+712	0	72	99	Gamelimba
+713	0	0	100	Atmosphere
+714	0	18	100	Warm Atmosphere
+715	0	19	100	Hollow Release
+716	0	40	100	Nylon Electric Piano
+717	0	64	100	Nylon Harp
+718	0	65	100	Harp Vox
+719	0	66	100	Atmosphere Pad
+720	0	67	100	Planet
+721	0	0	101	Brightness
+722	0	64	101	Fantasy Bells
+723	0	96	101	Smokey
+724	0	0	102	Goblins
+725	0	64	102	Goblins Synth
+726	0	65	102	Creeper
+727	0	66	102	Ring Pad
+728	0	67	102	Ritual
+729	0	68	102	To Heaven
+730	0	70	102	Night
+731	0	71	102	Glisten
+732	0	96	102	Bell Choir
+733	0	0	103	Echoes 1
+734	0	8	103	Echoes 2
+735	0	14	103	Echo Pan
+736	0	64	103	Echo Bells
+737	0	65	103	Big Pan
+738	0	66	103	Synth Piano
+739	0	67	103	Creation
+740	0	68	103	Stardust
+741	0	69	103	Resonant & Panning
+742	0	0	104	Sci-Fi
+743	0	64	104	Starz
+744	0	0	106	Banjo
+745	0	28	106	Muted Banjo
+746	0	64	112	Shanai
+747	0	97	105	Tamboura
+748	0	97	16	Santur
+749	0	0	113	Tinkle Bell
+750	0	96	113	Bonang
+751	0	97	113	Altair
+752	0	98	113	Gamelan Gongs
+753	0	99	113	Stereo Gamelan Gongs
+754	0	100	113	Rama Cymbal
+755	0	101	113	Asian Bells
+756	0	0	114	Agogo
+757	0	0	115	Steel Drums
+758	0	97	115	Glass Percussion
+759	0	98	115	Thai Bells
+760	0	0	116	Woodblock
+761	0	96	116	Castanets
+762	0	0	117	Taiko Drum
+763	0	96	117	Gran Cassa
+764	0	0	118	Melodic Tom 1
+765	0	64	118	Melodic Tom 2
+766	0	65	118	Real Tom
+767	0	66	118	Rock Tom
+768	0	0	119	Synth Drum
+769	0	64	119	Analog Tom
+770	0	65	119	Electronic Percussion
+771	0	0	120	Reverse Cymbal
+772	0	0	121	Fret Noise
+773	0	0	122	Breath Noise
+774	0	0	123	Seashore
+775	0	0	124	Bird Tweet 1
+776	0	0	125	Telephone Ring 1
+777	0	0	126	Helicopter
+778	0	0	127	Applause
+779	0	0	128	Gunshot
+780	64	0	1	Cutting Noise 1
+781	64	0	2	Cutting Noise 2
+782	64	0	4	String Slap
+783	64	0	17	Flute Key Click
+784	64	0	33	Shower
+785	64	0	34	Thunder
+786	64	0	35	Wind
+787	64	0	36	Stream
+788	64	0	37	Bubble
+789	64	0	38	Feed
+790	64	0	49	Dog
+791	64	0	50	Horse
+792	64	0	51	Bird Tweet 2
+793	64	0	56	Maou
+794	64	0	65	Phone Call
+795	64	0	66	Door Squeak
+796	64	0	67	Door Slam
+797	64	0	68	Scratch Cut
+798	64	0	69	Scratch Split
+799	64	0	70	Wind Chime
+800	64	0	71	Telephone Ring 2
+801	64	0	81	Car Engine Ignition
+802	64	0	82	Car Tires Squeal
+803	64	0	83	Car Passing
+804	64	0	84	Car Crash
+805	64	0	85	Siren
+806	64	0	86	Train
+807	64	0	87	Jet Plane
+808	64	0	88	Starship
+809	64	0	89	Burst
+810	64	0	90	Roller Coaster
+811	64	0	91	Submarine
+812	64	0	97	Laugh
+813	64	0	98	Scream
+814	64	0	99	Punch
+815	64	0	100	Heartbeat
+816	64	0	101	Footsteps
+817	64	0	113	Machine Gun
+818	64	0	114	Laser Gun
+819	64	0	115	Explosion
+820	64	0	116	Firework

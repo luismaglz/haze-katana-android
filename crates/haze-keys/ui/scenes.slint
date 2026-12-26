@@ -1,0 +1,194 @@
+import { Lang } from "lang.slint";
+import { T } from "../../katana-studio/ui/theme.slint";
+import { Btn, BrowserItem } from "../../katana-studio/ui/widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+import { K, Mark } from "parts.slint";
+
+export struct SceneRow { name: string, about: string, note: string }
+
+export global Scenes {
+    in property <[SceneRow]> scenes;
+    /// the one that plays, below 0: none
+    in property <int> scene: -1;
+    in property <[string]> lists;
+    in property <int> list;
+    in property <bool> can-undo;
+    /// 0 nothing, 1 name and note of the scene, 2 a new list
+    in-out property <int> editing;
+    callback picked(int);
+    callback turn(int);
+    callback add();
+    callback replace();
+    callback remove();
+    callback move(int);
+    callback named(string, string);
+    callback list-picked(int);
+    callback list-added(string);
+    callback list-removed();
+    callback undo();
+}
+
+component Panel inherits Rectangle {
+    border-radius: T.r-card;
+    background: @linear-gradient(180deg, #211e1b, #171513);
+    border-width: 1px;
+    border-color: T.edge;
+}
+
+component Field inherits Rectangle {
+    in property <string> hint;
+    in-out property <string> text <=> input.text;
+    callback accepted;
+    callback left;
+    public function take() { input.focus(); }
+    height: 38px;
+    border-radius: T.r;
+    background: T.well;
+    border-width: 1px;
+    border-color: input.has-focus ? T.accent-lo : T.edge;
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        vertical-alignment: center;
+        single-line: true;
+        font-size: 15px;
+        color: T.text;
+        accepted => { root.accepted(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.left(); return accept; }
+            reject
+        }
+    }
+    if input.text == "": Text { x: 12px; text: root.hint; font-size: 15px; color: T.text-3; }
+}
+
+export component SceneBox inherits Rectangle {
+    property <bool> scene: Scenes.editing == 1;
+    background: #050403b8;
+    TouchArea { }
+    init => {
+        if Scenes.editing == 1 && Scenes.scene >= 0 {
+            name.text = Scenes.scenes[Scenes.scene].name;
+            words.text = Scenes.scenes[Scenes.scene].note;
+        }
+        name.take();
+    }
+    function close() { Scenes.editing = 0; }
+    function done() {
+        if root.scene { Scenes.named(name.text, words.text); } else { Scenes.list-added(name.text); }
+        root.close();
+    }
+    Rectangle {
+        width: 520px;
+        height: root.scene ? 226px : 178px;
+        border-radius: 16px;
+        background: @linear-gradient(180deg, #2b2621, #191613);
+        border-width: 1px;
+        border-color: #ffffff26;
+        VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+            Text { text: root.scene ? Lang.t("Name and note") : Lang.t("New list"); font-size: 20px; font-weight: 750; color: T.text; }
+            name := Field { hint: root.scene ? Lang.t("Name of the song") : Lang.t("Name, e.g. Saturday"); accepted => { root.done(); } left => { root.close(); } }
+            words := Field { visible: root.scene; height: root.scene ? 38px : 0px; hint: Lang.t("Note, e.g. style 12, starts on G"); accepted => { root.done(); } left => { root.close(); } }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Btn { text: Lang.t("Cancel"); clicked => { root.close(); } }
+                Btn { text: Lang.t("Save"); primary: true; clicked => { root.done(); } }
+            }
+        }
+    }
+}
+
+export component ScenesPage inherits HorizontalLayout {
+    property <bool> on: Scenes.scene >= 0 && Scenes.scene < Scenes.scenes.length;
+    property <SceneRow> now: on ? Scenes.scenes[Scenes.scene] : { name: "", about: "", note: "" };
+    property <bool> more: Scenes.scene + 1 < Scenes.scenes.length;
+    padding: 12px;
+    spacing: 12px;
+    Panel {
+        width: 206px;
+        Text { x: 16px; y: 14px; text: Lang.t("Lists"); font-size: 15px; font-weight: 700; color: T.text; }
+        Mark { x: parent.width - 38px; y: 11px; d: "M6 12 L18 12 M12 6 L12 18"; tint: K.cream; a11y: Lang.t("New list"); clicked => { Scenes.editing = 2; } }
+        ScrollView {
+            x: 8px;
+            y: 48px;
+            width: parent.width - 16px;
+            height: parent.height - 104px;
+            content-width: self.visible-width;
+            VerticalLayout {
+                alignment: start;
+                for l[i] in Scenes.lists: BrowserItem { title: l != "" ? l : Lang.t("My list"); active: i == Scenes.list; clicked => { Scenes.list-picked(i); } }
+            }
+        }
+        HorizontalLayout {
+            x: 10px;
+            y: parent.height - 46px;
+            width: parent.width - 20px;
+            height: 36px;
+            alignment: space-between;
+            Btn { visible: Scenes.can-undo; text: Lang.t("Undo"); compact: true; clicked => { Scenes.undo(); } }
+            if Scenes.lists.length > 1: Btn { text: Lang.t("Delete list"); compact: true; danger: true; clicked => { Scenes.list-removed(); } }
+        }
+    }
+    Panel {
+        width: 350px;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 8px;
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 3px;
+                    for s[i] in Scenes.scenes: Rectangle {
+                        height: 54px;
+                        border-radius: 9px;
+                        background: i == Scenes.scene ? @linear-gradient(90deg, #FF9B4248, #FF9B4214) : ta.has-hover ? T.fill-hover : #ffffff06;
+                        accessible-role: button;
+                        accessible-label: s.name;
+                        accessible-action-default => { Scenes.picked(i); }
+                        Text { x: 8px; width: 30px; horizontal-alignment: center; text: i + 1; font-family: T.mono; font-size: 15px; font-weight: 700; color: i == Scenes.scene ? T.accent : T.text-3; }
+                        Text { x: 46px; y: 8px; width: parent.width - 56px; text: s.name; overflow: elide; font-size: 15px; font-weight: 650; color: T.text; }
+                        Text { x: 46px; y: 30px; width: parent.width - 56px; text: s.about; overflow: elide; font-size: 12px; color: T.text-3; }
+                        ta := TouchArea { mouse-cursor: pointer; clicked => { Scenes.picked(i); } }
+                    }
+                }
+            }
+            Btn { text: Lang.t("Add what plays now"); primary: Scenes.scenes.length == 0; clicked => { Scenes.add(); } }
+        }
+    }
+    Panel {
+        horizontal-stretch: 1;
+        clip: true;
+        if root.on: VerticalLayout {
+            padding: 34px;
+            spacing: 12px;
+            Text { text: (Scenes.scene + 1) + " / " + Scenes.scenes.length; font-family: T.mono; font-size: 20px; font-weight: 700; color: T.accent; }
+            Text { text: root.now.name; wrap: word-wrap; font-size: 58px; font-weight: 800; color: K.cream; }
+            Text { text: root.now.about; overflow: elide; font-size: 18px; color: T.text-2; }
+            Rectangle { height: 6px; }
+            Text { vertical-stretch: 1; text: root.now.note; wrap: word-wrap; overflow: elide; font-size: 30px; font-weight: 550; color: T.text; }
+            Text { text: root.more ? Lang.t("Next:") + " " + Scenes.scenes[Scenes.scene + 1].name : Lang.t("The last one"); overflow: elide; font-size: 22px; font-weight: 650; color: T.text-3; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Btn { text: Lang.t("Name and note"); clicked => { Scenes.editing = 1; } }
+                Btn { text: Lang.t("Take the sound of now"); clicked => { Scenes.replace(); } }
+                VerticalLayout { alignment: center; Mark { d: "M12 19 V5 M6 11 L12 5 L18 11"; tint: K.cream; a11y: Lang.t("Earlier"); clicked => { Scenes.move(-1); } } }
+                VerticalLayout { alignment: center; Mark { d: "M12 5 V19 M6 13 L12 19 L18 13"; tint: K.cream; a11y: Lang.t("Later"); clicked => { Scenes.move(1); } } }
+                VerticalLayout { alignment: center; Mark { d: "M5 7 H19 M10 7 V4 H14 V7 M7 7 L8 20 H16 L17 7"; tint: K.cream; a11y: Lang.t("Delete scene"); clicked => { Scenes.remove(); } } }
+            }
+        }
+        if !root.on: VerticalLayout {
+            padding: 34px;
+            alignment: center;
+            spacing: 10px;
+            Text { horizontal-alignment: center; text: Scenes.scenes.length > 0 ? Lang.t("Choose the first scene") : Lang.t("Every song with its sound"); font-size: 30px; font-weight: 750; color: K.cream; }
+            Text { horizontal-alignment: center; wrap: word-wrap; text: Lang.t("Set up a sound, tempo and rhythm on Play and add it here. On stage the arrows, the space bar or the pedal call the next one."); font-size: 15px; color: T.text-3; }
+        }
+    }
+}

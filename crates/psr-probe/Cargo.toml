@@ -1,0 +1,9 @@
+[package]
+name = "psr-probe"
+description = "Shows what a Yamaha PSR-E473 sends over MIDI and tests which standard messages it obeys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+midir = "0.10"

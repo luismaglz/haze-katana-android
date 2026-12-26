@@ -1,0 +1,29 @@
+[package]
+name = "haze-plugin"
+description = "Haze PC engine as a CLAP and VST3 plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+haze-dsp = { path = "../haze-dsp" }
+katana-core = { path = "../katana-core" }
+serde.workspace = true
+serde_json.workspace = true
+# the ring haze-dsp talks over (MIT OR Apache-2.0)
+rtrb = "0.4"
+# VST 3 bindings, MIT OR Apache-2.0; no Steinberg SDK is built or linked
+vst3 = "0.3"
+# CLAP bindings, MIT OR Apache-2.0 (clap-sys underneath, same terms)
+clack-plugin = "0.2"
+clack-extensions = { version = "0.2", features = ["clack-plugin", "audio-ports", "latency", "params", "state"] }
+
+[dev-dependencies]
+# loads the built library as a VST3 host does (ISC)
+libloading = "0.8"
+vst3 = "0.3"
+clack-host = { version = "0.2", features = ["clack-plugin"] }
+clack-extensions = { version = "0.2", features = ["clack-host"] }

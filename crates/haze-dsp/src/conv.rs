@@ -4,6 +4,8 @@
 //! IRs are converted to partition spectra off the audio thread (`IrSpectrum::new`) and handed
 //! over as a `Box`; the convolver swaps them in without allocating.
 
+use crate::filters::Biquad;
+use crate::stock::{self, Tint};
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use std::sync::Arc;
@@ -171,7 +173,7 @@ impl History {
 /// multiply and inverse FFT run twice. No extra block of latency.
 pub(crate) struct Cabinet {
     history: History,
-    slots: [Box<IrSpectrum>; 4],
+    slots: [Box<IrSpectrum>; SLOTS],
     selected: usize,
     previous: IrSpectrum,
     mix: f32,
@@ -181,11 +183,32 @@ pub(crate) struct Cabinet {
 
 impl Cabinet {
     pub fn new(fs: f32, selected: usize) -> Self {
+        let slots = std::array::from_fn(|i| {
+            // the user slot holds the 4x12 until a file is loaded
+            let k = CAB_SLOTS.iter().position(|s| *s == i).unwrap_or(2);
+            Box::new(IrSpectrum::new(&builtin_cab(k, fs), CABS[k]))
+        });
+        Self::with(fs, slots, selected)
+    }
+
+    /// A cabinet of one response, playing from the start.
+    pub fn single(fs: f32, ir: Box<IrSpectrum>) -> Self {
+        let empty = || Box::new(IrSpectrum::new(&[0.0], ""));
+        let mut c = Self::with(fs, [ir, empty(), empty(), empty(), empty()], 0);
+        c.select(0, true);
+        c
+    }
+
+    /// All slots silent.
+    pub fn empty(fs: f32) -> Self {
+        let slots = std::array::from_fn(|_| Box::new(IrSpectrum::new(&[0.0], "")));
+        Self::with(fs, slots, 0)
+    }
+
+    fn with(fs: f32, slots: [Box<IrSpectrum>; SLOTS], selected: usize) -> Self {
         Self {
             history: History::new(),
-            slots: std::array::from_fn(|i| {
-                Box::new(IrSpectrum::new(&builtin_cab(i.min(2), fs), CABS[i.min(2)]))
-            }),
+            slots,
             selected,
             previous: IrSpectrum {
                 parts: vec![Complex::default(); MAX_PARTS * BINS],
@@ -218,6 +241,16 @@ impl Cabinet {
             old.count = count;
         }
         self.mix = 0.0;
+    }
+
+    /// Forget what was played: the next sound starts from silence.
+    pub fn restart(&mut self) {
+        let h = &mut self.history;
+        h.fdl.fill(Complex::default());
+        h.frame.fill(0.0);
+        h.outbuf = [0.0; B];
+        self.live = false;
+        self.mix = 1.0;
     }
 
     pub fn replace(&mut self, slot: usize, ir: Box<IrSpectrum>) -> Box<IrSpectrum> {
@@ -265,10 +298,29 @@ impl Cabinet {
 /// around 2–3.5 kHz and the steep rolloff above ~5 kHz that makes a guitar speaker sound
 /// like one, plus a little cone-breakup ripple. Minimum phase keeps the attack tight, as a
 /// close-miked speaker is, instead of the smeared tail a noise-based IR has.
-pub const CABS: [&str; 3] = ["1x12 Open", "2x12 Open", "4x12 Closed"];
+pub const CABS: [&str; 4] = ["1x12 Open", "2x12 Open", "4x12 Closed", "8x10 Bass"];
+
+/// Slots of `P::CabIr`: the built-in cabinets and the user's own IR.
+pub const SLOTS: usize = 5;
+/// The slot of the user's IR. Presets and DAW projects store it, so cabinets added later go
+/// behind it.
+pub const USER_SLOT: usize = 3;
+/// The slot of each of [`CABS`].
+pub const CAB_SLOTS: [usize; 4] = [0, 1, 2, 4];
+
+/// The built-in cabinet (an index into [`CABS`]) that suits an amp voicing.
+pub fn cab_of(voicing: i32) -> usize {
+    let model = crate::amps::amp(voicing);
+    match model.cab.split('x').next() {
+        _ if model.kind == crate::amps::Kind::Bass => 3,
+        Some("1") => 0,
+        Some("2") => 1,
+        _ => 2,
+    }
+}
 
 /// Magnitude targets (Hz, dB), interpolated on a log-frequency axis.
-const CAB_CURVES: [&[(f32, f32)]; 3] = [
+const CAB_CURVES: [&[(f32, f32)]; 4] = [
     // 1x12 open back, American ceramic speaker: loose lows, smooth highs
     &[
         (20.0, -30.0),
@@ -330,11 +382,31 @@ const CAB_CURVES: [&[(f32, f32)]; 3] = [
         (13000.0, -48.0),
         (24000.0, -60.0),
     ],
+    // 8x10 sealed bass cabinet: full to 60 Hz, a growl at 700 Hz to 2 kHz, no tweeter
+    &[
+        (20.0, -20.0),
+        (35.0, -8.0),
+        (50.0, -1.0),
+        (70.0, 2.0),
+        (110.0, 2.0),
+        (200.0, 0.0),
+        (400.0, -2.0),
+        (700.0, 0.0),
+        (1200.0, 2.0),
+        (2000.0, 3.0),
+        (3000.0, 1.0),
+        (4000.0, -4.0),
+        (5000.0, -11.0),
+        (7000.0, -24.0),
+        (9000.0, -34.0),
+        (13000.0, -46.0),
+        (24000.0, -60.0),
+    ],
 ];
 
 /// Target response of built-in cabinet `kind` at `hz`, in dB (before normalisation).
 pub fn cab_target_db(kind: usize, hz: f32) -> f32 {
-    let c = CAB_CURVES[kind.min(2)];
+    let c = CAB_CURVES[kind.min(CABS.len() - 1)];
     let f = hz.clamp(c[0].0, c[c.len() - 1].0);
     let i = c
         .windows(2)
@@ -349,10 +421,9 @@ pub fn cab_target_db(kind: usize, hz: f32) -> f32 {
     base + ripple
 }
 
-/// Length of the built-in cabinet IRs (samples at 48 kHz: ~43 ms).
-const CAB_LEN: usize = 2048;
-
-pub fn builtin_cab(kind: usize, fs: f32) -> Vec<f32> {
+/// The minimum phase response of `len` samples with the magnitude `db` (Hz to dB), its last
+/// quarter faded out.
+pub(crate) fn min_phase(db: impl Fn(f32) -> f64, fs: f32, len: usize) -> Vec<f32> {
     // minimum phase from the magnitude via the real cepstrum:
     // c = IFFT(ln|H|); fold the anticausal half onto the causal one; H_min = exp(FFT(c))
     let n = 16384;
@@ -363,8 +434,7 @@ pub fn builtin_cab(kind: usize, fs: f32) -> Vec<f32> {
     let mut spec: Vec<Complex<f64>> = (0..bins)
         .map(|k| {
             let hz = (k as f32 * fs / n as f32).max(1.0);
-            let db = cab_target_db(kind, hz) as f64;
-            Complex::new(db / 20.0 * std::f64::consts::LN_10, 0.0)
+            Complex::new(db(hz) / 20.0 * std::f64::consts::LN_10, 0.0)
         })
         .collect();
     let mut cep = vec![0f64; n];
@@ -388,9 +458,9 @@ pub fn builtin_cab(kind: usize, fs: f32) -> Vec<f32> {
     spec[bins - 1].im = 0.0;
     let mut ir = vec![0f64; n];
     inv.process(&mut spec, &mut ir).expect("ifft");
-    let len = ((CAB_LEN as f32 * fs / 48000.0) as usize).min(MAX_IR);
+    let len = len.min(n / 2);
     let fade = len / 4;
-    let mut x: Vec<f32> = (0..len)
+    (0..len)
         .map(|i| {
             let w = if i + fade >= len {
                 0.5 + 0.5 * (std::f64::consts::PI * (i + fade - len) as f64 / fade as f64).cos()
@@ -399,7 +469,15 @@ pub fn builtin_cab(kind: usize, fs: f32) -> Vec<f32> {
             };
             (ir[i] / n as f64 * w) as f32
         })
-        .collect();
+        .collect()
+}
+
+/// Length of the built-in cabinet IRs (samples at 48 kHz: ~43 ms).
+const CAB_LEN: usize = 2048;
+
+pub fn builtin_cab(kind: usize, fs: f32) -> Vec<f32> {
+    let len = ((CAB_LEN as f32 * fs / 48000.0) as usize).min(MAX_IR);
+    let mut x = min_phase(|hz| cab_target_db(kind, hz) as f64, fs, len);
     // level by the guitar's band, not by total energy: the old noise-tail cabs gave about
     // +4 dB there on a clean note, and more on distortion, whose fizz they let through; +7 dB
     // splits the difference so patches keep roughly their loudness
@@ -435,6 +513,288 @@ pub fn level_by_band(x: &mut [f32], fs: f32) {
     x.iter_mut().for_each(|v| *v *= g);
 }
 
+/// Two impulse responses of one cabinet mixed into one, off the audio thread.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CabMix {
+    /// dB
+    pub a: i32,
+    /// dB
+    pub b: i32,
+    /// flip B's polarity
+    pub invert: bool,
+    /// B's delay, hundredths of a millisecond
+    pub delay: i32,
+    /// low cut, Hz
+    pub hp: i32,
+    /// high cut, Hz
+    pub lp: i32,
+}
+
+impl Default for CabMix {
+    fn default() -> Self {
+        Self {
+            a: -6,
+            b: -6,
+            invert: false,
+            delay: 0,
+            hp: CabMix::HP.0,
+            lp: CabMix::LP.1,
+        }
+    }
+}
+
+impl CabMix {
+    pub const LEVEL: (i32, i32) = (-24, 6);
+    pub const DELAY: (i32, i32) = (0, 500);
+    /// at the bottom of its range the low cut is off; the high cut at the top of its range
+    pub const HP: (i32, i32) = (20, 500);
+    pub const LP: (i32, i32) = (2000, 20000);
+
+    pub fn valid(&self) -> bool {
+        let within = |v, r: (i32, i32)| (r.0..=r.1).contains(&v);
+        within(self.a, Self::LEVEL)
+            && within(self.b, Self::LEVEL)
+            && within(self.delay, Self::DELAY)
+            && within(self.hp, Self::HP)
+            && within(self.lp, Self::LP)
+    }
+
+    /// `solo`: 1 hears only A, 2 only B, anything else both. Levels are not normalised
+    /// afterwards: cancelling and reinforcing is what the controls are for.
+    pub fn blend(&self, a: &[f32], b: &[f32], solo: u8, fs: f32) -> Vec<f32> {
+        let gain = |db: i32| 10f32.powf(db as f32 / 20.0);
+        let ga = if solo == 2 { 0.0 } else { gain(self.a) };
+        let gb = if solo == 1 { 0.0 } else { gain(self.b) };
+        let gb = if self.invert { -gb } else { gb };
+        let delay = self.delay as f32 * 1e-5 * fs;
+        let (whole, frac) = (delay as usize, delay.fract());
+        // the cuts ring on after the IRs end: leave room for that tail
+        let cut_at = if self.hp > Self::HP.0 {
+            Some(self.hp)
+        } else {
+            (self.lp < Self::LP.1).then_some(self.lp)
+        };
+        let tail = cut_at.map_or(0, |hz| (2.0 * fs / hz as f32) as usize);
+        let len = (a.len().max(b.len() + whole + 1) + tail).min(MAX_IR);
+        let at = |x: &[f32], i: Option<usize>| i.and_then(|i| x.get(i)).copied().unwrap_or(0.0);
+        let mut out: Vec<f32> = (0..len)
+            .map(|i| {
+                let late = at(b, i.checked_sub(whole)) * (1.0 - frac)
+                    + at(b, i.checked_sub(whole + 1)) * frac;
+                ga * at(a, Some(i)) + gb * late
+            })
+            .collect();
+        let mut cut = Biquad::new();
+        if self.hp > Self::HP.0 {
+            cut.highpass(self.hp as f32, std::f32::consts::FRAC_1_SQRT_2, fs);
+            out.iter_mut().for_each(|v| *v = cut.tick(*v));
+        }
+        if self.lp < Self::LP.1 {
+            let mut cut = Biquad::new();
+            cut.lowpass(self.lp as f32, std::f32::consts::FRAC_1_SQRT_2, fs);
+            out.iter_mut().for_each(|v| *v = cut.tick(*v));
+        }
+        out
+    }
+}
+
+/// Where one microphone stands. A modelled approximation: the impulse response was recorded
+/// at one spot that is not known, so it is taken to be the default one (cap edge, 5 cm), where
+/// it passes unchanged, and other spots are filters and a delay relative to it:
+/// - across the speaker: a high shelf from 3 kHz (brighter towards the dust cap, darker towards
+///   the edge) and a little low-mid warmth near the edge;
+/// - distance: proximity effect as a low shelf at 150 Hz that fades with distance, a slight loss
+///   of top further away, and the flight time of the sound (only the difference between the two
+///   mics can be heard, so only that is delayed). The level does not drop with distance;
+/// - angle: less of the top the further it is turned off the axis;
+/// - the microphone, the speaker and which of the speakers it stands at: [`crate::stock`].
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MicPos {
+    /// percent of the way from the centre (0) to the edge of the cone (100)
+    pub pos: i32,
+    /// cm from the grille
+    pub dist: i32,
+    /// degrees off the axis of the speaker
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub angle: i32,
+    /// index into [`crate::stock::MICS`]
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub model: i32,
+    /// index into [`crate::stock::SPEAKERS`]
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub speaker: i32,
+    /// which speaker of the cabinet it stands at, 0..4
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cone: i32,
+}
+
+fn is_zero(v: &i32) -> bool {
+    *v == 0
+}
+
+impl Default for MicPos {
+    fn default() -> Self {
+        Self {
+            pos: 30,
+            dist: 5,
+            angle: 0,
+            model: 0,
+            speaker: 0,
+            cone: 0,
+        }
+    }
+}
+
+impl MicPos {
+    pub const POS: (i32, i32) = (0, 100);
+    pub const DIST: (i32, i32) = (1, 60);
+    pub const ANGLE: (i32, i32) = (0, 60);
+
+    /// The usual mic, straight on, at another spot.
+    pub fn at(pos: i32, dist: i32) -> Self {
+        Self {
+            pos,
+            dist,
+            ..Self::default()
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        let below = |v: i32, n: usize| (0..n as i32).contains(&v);
+        (Self::POS.0..=Self::POS.1).contains(&self.pos)
+            && (Self::DIST.0..=Self::DIST.1).contains(&self.dist)
+            && (Self::ANGLE.0..=Self::ANGLE.1).contains(&self.angle)
+            && below(self.model, stock::MICS.len())
+            && below(self.speaker, stock::SPEAKERS.len())
+            && below(self.cone, stock::CONES.len())
+    }
+
+    /// Off the audio thread: the response as this mic hears it. `nearest` is the distance of
+    /// the closest mic in use. A mic at the default spot that is the nearest returns `ir` as is.
+    pub fn apply(&self, ir: &[f32], nearest: i32, fs: f32) -> Vec<f32> {
+        let home = Self::default();
+        let delay = (self.dist - nearest).max(0) as f32 / 34_300.0 * fs;
+        if *self == home && delay == 0.0 {
+            return ir.to_vec();
+        }
+        let across = self.pos - home.pos;
+        let brightness = if across < 0 {
+            -across as f32 / home.pos as f32 * 4.0
+        } else {
+            -across as f32 / (Self::POS.1 - home.pos) as f32 * 10.0
+        };
+        let warmth = across.max(0) as f32 / (Self::POS.1 - home.pos) as f32 * 2.0;
+        let proximity = |cm: i32| 48.0 / (cm as f32 + 4.0);
+        let mic = &stock::MICS[self.model as usize];
+        let bass = mic.proximity * proximity(self.dist) - proximity(home.dist);
+        let air = -0.06 * (self.dist - home.dist).max(0) as f32;
+        let mut filters = vec![Biquad::new(); 4];
+        filters[0].high_shelf(3000.0, brightness, fs);
+        filters[1].peak(300.0, 0.8, warmth, fs);
+        filters[2].low_shelf(150.0, bass, fs);
+        filters[3].high_shelf(7000.0, air, fs);
+        if self.angle > 0 {
+            // off axis: the beam of the cone misses the capsule
+            let off = self.angle as f32;
+            filters.push(Tint::High(3500.0, -0.09 * off).filter(fs));
+            filters.push(Tint::Peak(2400.0, 0.9, -0.02 * off).filter(fs));
+        }
+        let speaker = stock::SPEAKERS[self.speaker as usize].tint;
+        let tints = mic.tint.iter().chain(speaker);
+        let tints = tints.chain(stock::CONES[self.cone as usize]);
+        filters.extend(tints.map(|t| t.filter(fs)));
+        let (whole, frac) = (delay as usize, delay.fract());
+        // the low shelf rings on after the IR ends
+        let tail = (4.0 * fs / 150.0) as usize;
+        let len = (ir.len() + whole + 1 + tail).min(MAX_IR.max(ir.len()));
+        let at = |i: Option<usize>| i.and_then(|i| ir.get(i)).copied().unwrap_or(0.0);
+        (0..len)
+            .map(|i| {
+                let x =
+                    at(i.checked_sub(whole)) * (1.0 - frac) + at(i.checked_sub(whole + 1)) * frac;
+                filters.iter_mut().fold(x, |x, f| f.tick(x))
+            })
+            .collect()
+    }
+}
+
+/// A cabinet as its mics hear it: where they stand, and the second one with its response and
+/// mix. The default leaves a response as it is.
+#[derive(Clone, Debug, Default)]
+pub struct CabShape {
+    pub mics: [MicPos; 2],
+    /// mic B: how it is mixed, and its own response (None: the same cabinet as A)
+    pub second: Option<(CabMix, Option<Vec<f32>>)>,
+    /// 1 or 2: only that mic (listening, not part of a preset)
+    pub solo: u8,
+    /// the curve of Tone Match, over both mics
+    pub tone: Option<crate::tonematch::ToneMatch>,
+    /// the mixer behind the cabinet; with one, the mics stay apart
+    pub desk: Option<crate::desk::Desk>,
+}
+
+impl CabShape {
+    /// Whether it changes a response at all.
+    pub fn shaped(&self) -> bool {
+        self.second.is_some() || self.mics[0] != MicPos::default() || self.tone.is_some()
+    }
+
+    /// Off the audio thread: `a` as the mics hear it, folded into one response.
+    pub fn apply(&self, a: &[f32], fs: f32) -> Vec<f32> {
+        let x = self.mix(a, fs);
+        match &self.tone {
+            Some(t) => t.apply(&x, fs),
+            None => x,
+        }
+    }
+
+    /// Off the audio thread: what the cabinet plays of `a`, and what mic B of its desk hears.
+    /// Without a desk both mics are in the first and there is no second. With one, their levels
+    /// and polarity are left to the desk; B's delay, the cuts and the tone are in the responses.
+    pub fn pair(&self, a: &[f32], fs: f32) -> (Vec<f32>, Option<Vec<f32>>) {
+        if self.desk.is_none() {
+            let plain = !self.shaped();
+            return (if plain { a.to_vec() } else { self.apply(a, fs) }, None);
+        }
+        let alone = |solo| {
+            let second = self.second.clone().map(|(mix, file)| {
+                let level = CabMix {
+                    a: 0,
+                    b: 0,
+                    invert: false,
+                    ..mix
+                };
+                (level, file)
+            });
+            let one = Self {
+                second,
+                solo,
+                ..self.clone()
+            };
+            one.apply(a, fs)
+        };
+        let b = self.second.is_some().then(|| alone(2));
+        (alone(1), b)
+    }
+
+    fn mix(&self, a: &[f32], fs: f32) -> Vec<f32> {
+        let [ma, mb] = self.mics;
+        let Some((mix, file)) = &self.second else {
+            return ma.apply(a, ma.dist, fs);
+        };
+        let nearest = ma.dist.min(mb.dist);
+        let b = file.as_deref().unwrap_or(a);
+        mix.blend(
+            &ma.apply(a, nearest, fs),
+            &mb.apply(b, nearest, fs),
+            self.solo,
+            fs,
+        )
+    }
+}
+
 /// Length of a .wav in seconds, from its header only.
 pub fn wav_seconds(path: &std::path::Path) -> Result<f32, String> {
     let r = hound::WavReader::open(path).map_err(|e| e.to_string())?;
@@ -450,12 +810,17 @@ pub fn normalize(x: &mut [f32]) {
     }
 }
 
-/// Mono samples of a .wav at the engine rate (linear resampling), any bit depth.
+/// Mono samples of a .wav or of a stock cabinet at the engine rate (linear resampling), any bit depth.
 pub fn load_wav(
     path: &std::path::Path,
     fs: f32,
     max_len: Option<usize>,
 ) -> Result<Vec<f32>, String> {
+    if let Some(i) = stock::of(path) {
+        let mut x = stock::response(i, fs);
+        x.truncate(max_len.unwrap_or(usize::MAX));
+        return Ok(x);
+    }
     let mut r = hound::WavReader::open(path).map_err(|e| e.to_string())?;
     let spec = r.spec();
     let ch = spec.channels.max(1) as usize;
@@ -518,5 +883,95 @@ mod tests {
         let mut z = vec![0f32; 64];
         level_by_band(&mut z, fs);
         assert!(z.iter().all(|v| *v == 0.0));
+    }
+}
+
+#[cfg(test)]
+mod cab_mix_tests {
+    use super::*;
+
+    #[test]
+    fn a_short_ir_keeps_the_tail_of_its_cut() {
+        let mix = CabMix {
+            a: 0,
+            lp: 2000,
+            ..Default::default()
+        };
+        let out = mix.blend(&[1.0], &[0.0], 1, 48000.0);
+        let dc: f32 = out.iter().sum();
+        assert!((dc - 1.0).abs() < 0.02, "{dc} over {} samples", out.len());
+    }
+
+    #[test]
+    fn identical_irs_cancel_when_one_is_inverted() {
+        let ir = builtin_cab(2, 48000.0);
+        let mix = CabMix {
+            invert: true,
+            ..Default::default()
+        };
+        assert!(mix.blend(&ir, &ir, 0, 48000.0).iter().all(|v| *v == 0.0));
+        let solo = mix.blend(&ir, &ir, 1, 48000.0);
+        assert!(solo.iter().any(|v| v.abs() > 0.01));
+    }
+
+    #[test]
+    fn delay_moves_b_and_cuts_remove_their_band() {
+        let mix = CabMix {
+            a: 0,
+            b: 0,
+            delay: 100,
+            ..Default::default()
+        };
+        let out = mix.blend(&[1.0], &[1.0], 0, 48000.0);
+        assert_eq!(out[0], 1.0);
+        assert!((out[48] - 1.0).abs() < 1e-3);
+        let dc: f32 = CabMix { hp: 500, ..mix }
+            .blend(&[1.0; 4], &[1.0; 4], 0, 48000.0)
+            .iter()
+            .sum();
+        let full: f32 = mix.blend(&[1.0; 4], &[1.0; 4], 0, 48000.0).iter().sum();
+        assert!(dc.abs() < full.abs() * 0.5);
+        let dull = CabMix { lp: 2000, ..mix }.blend(&[1.0], &[0.0], 0, 48000.0);
+        assert!(dull[0] < 0.1);
+    }
+}
+
+#[cfg(test)]
+mod mic_tests {
+    use super::*;
+
+    /// Magnitude of the response at `hz`, dB.
+    fn at(x: &[f32], hz: f64) -> f64 {
+        let w = std::f64::consts::TAU * hz / 48000.0;
+        let (re, im) = x.iter().enumerate().fold((0.0, 0.0), |(re, im), (k, &v)| {
+            (
+                re + v as f64 * (w * k as f64).cos(),
+                im - v as f64 * (w * k as f64).sin(),
+            )
+        });
+        20.0 * re.hypot(im).log10()
+    }
+
+    #[test]
+    fn the_default_spot_leaves_the_response_alone() {
+        let ir = builtin_cab(2, 48000.0);
+        assert_eq!(MicPos::default().apply(&ir, 5, 48000.0), ir);
+    }
+
+    #[test]
+    fn position_and_distance_move_the_tone() {
+        let ir = [1.0];
+        let mic = |pos, dist| MicPos::at(pos, dist).apply(&ir, dist, 48000.0);
+        assert!(at(&mic(0, 5), 6000.0) > 2.0);
+        assert!(at(&mic(100, 5), 6000.0) < -7.0);
+        assert!(at(&mic(30, 1), 80.0) > 3.0);
+        assert!(at(&mic(30, 60), 80.0) < -3.0);
+    }
+
+    #[test]
+    fn a_farther_mic_arrives_later() {
+        let far = MicPos::at(30, 39).apply(&[1.0], 5, 48000.0);
+        // 34 cm: 47.6 samples
+        assert!(far[..47].iter().all(|v| *v == 0.0) && far[47] != 0.0);
     }
 }

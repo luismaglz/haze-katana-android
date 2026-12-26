@@ -1,0 +1,25 @@
+[package]
+name = "haze-keys"
+description = "Haze Keys: learn and play the Yamaha PSR-E473 from the computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+psr-core = { path = "../psr-core" }
+midir = "0.10"
+# the sound of the keyboard over USB, only when asked for
+cpal = "0.15"
+hound = "3.5.1"
+rtrb = "0.4.1"
+serde.workspace = true
+serde_json.workspace = true
+png = "0.18"
+# same renderer as Haze: CPU only, no GL/Vulkan context
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+slint-build = "1.19"

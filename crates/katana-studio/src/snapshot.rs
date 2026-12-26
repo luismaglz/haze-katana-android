@@ -7,6 +7,7 @@ use slint::platform::software_renderer::{
 };
 use slint::platform::{Platform, WindowAdapter};
 use slint::ComponentHandle;
+use slint::Model as _;
 use slint::PhysicalSize;
 use std::rc::Rc;
 
@@ -61,6 +62,150 @@ pub fn render(
     if let Some(p) = std::env::var("HAZE_PAGE").ok().and_then(|v| v.parse().ok()) {
         ui.invoke_page_picked(p);
     }
+    // HAZE_GEAR="rack cab dual": PC mode with a rack of four, a second mic and a second amp;
+    // effects, amps or cabs: that tab of the gear browser; split, presplit, paths, copy, seat:
+    // the new ways of the chain; cab2: a second mic for cabinet B; series: the line forks twice;
+    // inner: a split between each amp and its cabinet, the rack on its paths
+    if let Ok(v) = std::env::var("HAZE_GEAR") {
+        for what in v.split_whitespace() {
+            match what {
+                // "amp=n": that amp of the PC engine
+                w if w.starts_with("amp=") => {
+                    if let Ok(n) = w[4..].parse() {
+                        ui.invoke_dsp_voicing_picked(n);
+                    }
+                }
+                // "fx=kind:model": that effect at the end of the chain, `KINDS` counts the kinds
+                w if w.starts_with("fx=") => {
+                    let mut n = w[3..].split(':').filter_map(|n| n.parse().ok());
+                    if let (Some(index), Some(model)) = (n.next(), n.next()) {
+                        let new = crate::DragItem {
+                            kind: 10,
+                            index,
+                            model,
+                            ..Default::default()
+                        };
+                        let none = crate::DragItem {
+                            kind: -1,
+                            ..Default::default()
+                        };
+                        ui.invoke_chain_place(new, none, 0);
+                    }
+                }
+                // "find=text": the gear browser searching for it
+                w if w.starts_with("find=") => {
+                    ui.set_gear_query(w[5..].into());
+                    ui.invoke_gear_search(w[5..].into(), false);
+                }
+                "cab" => ui.invoke_cab_action("add".into(), 0),
+                "effects" | "amps" | "cabs" => {
+                    ui.set_gear_tab((what == "amps") as i32 + 2 * (what == "cabs") as i32);
+                    ui.set_show_gear(true);
+                }
+                "dual" => ui.invoke_dual_action("add".into(), 0),
+                // "split" / "presplit": the chain forks at the end of one side of the amp,
+                // "paths": with the first two rack effects on its paths
+                "split" | "presplit" => {
+                    let new = crate::DragItem {
+                        kind: 15,
+                        ..Default::default()
+                    };
+                    let none = crate::DragItem {
+                        kind: -1,
+                        ..Default::default()
+                    };
+                    ui.invoke_chain_place(new, none, (what == "presplit") as i32);
+                }
+                "paths" => {
+                    for (row, index) in [(1, 0), (2, 1)] {
+                        let slots = ui.get_chain_slots();
+                        let fork = slots.iter().find(|s| s.kind == 8);
+                        let rack = slots.iter().find(|s| s.kind == 1 && s.index == index);
+                        if let (Some(fork), Some(rack)) = (fork, rack) {
+                            let item = crate::DragItem {
+                                kind: 1,
+                                index,
+                                ..Default::default()
+                            };
+                            let x = fork.x + fork.w + 0.4 + rack.w / 2.0;
+                            ui.invoke_chain_drop(item, x, row, true);
+                        }
+                    }
+                }
+                "cab2" => ui.invoke_cab_action("2:add".into(), 0),
+                "series" => {
+                    let new = crate::DragItem {
+                        kind: 15,
+                        ..Default::default()
+                    };
+                    for side in [1, 0] {
+                        ui.invoke_chain_place(new.clone(), new.clone(), side);
+                    }
+                }
+                "inner" => {
+                    for (cab, row) in [(3, 1), (5, 2)] {
+                        let slots = ui.get_chain_slots();
+                        if let Some(c) = slots.iter().find(|s| s.kind == cab) {
+                            let new = crate::DragItem {
+                                kind: 15,
+                                ..Default::default()
+                            };
+                            ui.invoke_chain_drop(new, c.x, row, true);
+                        }
+                    }
+                    for (row, index) in [(3, 0), (6, 1)] {
+                        let slots = ui.get_chain_slots();
+                        let split = if row < 5 { 0 } else { 1 };
+                        let fork = slots.iter().find(|s| s.kind == 8 && s.index == split);
+                        let rack = slots.iter().find(|s| s.kind == 1 && s.index == index);
+                        if let (Some(fork), Some(rack)) = (fork, rack) {
+                            let item = crate::DragItem {
+                                kind: 1,
+                                index,
+                                ..Default::default()
+                            };
+                            let x = fork.x + fork.w + 0.4 + rack.w / 2.0;
+                            ui.invoke_chain_drop(item, x, row, true);
+                        }
+                    }
+                }
+                // the cabinet two effects further on, the amp one
+                "seat" => {
+                    for (kind, times) in [(3, 2), (2, 1)] {
+                        let item = crate::DragItem {
+                            kind,
+                            ..Default::default()
+                        };
+                        for _ in 0..times {
+                            ui.invoke_slot_action("later".into(), item.clone());
+                        }
+                    }
+                }
+                "copy" => {
+                    let slot = ui.get_chain_slots().iter().find(|s| s.katana);
+                    if let Some(s) = slot {
+                        let item = crate::DragItem {
+                            kind: s.kind,
+                            index: s.index,
+                            section: s.section,
+                            model: 0,
+                        };
+                        ui.invoke_slot_action("copy".into(), item);
+                    }
+                }
+                _ => (0..4).for_each(|k| ui.invoke_rack_action("add".into(), 0, [1, 4, 0, 5][k])),
+            }
+        }
+    }
+    // HAZE_STAGE=kind[,index]: gear on the PC mode stage (ChainSlot.kind)
+    if let Ok(v) = std::env::var("HAZE_STAGE") {
+        let mut n = v.split(',').filter_map(|x| x.parse().ok());
+        let kind = n.next().unwrap_or(0);
+        // without an index the first piece of that kind: the place of the amp depends on the preset
+        let first = ui.get_chain_slots().iter().find(|s| s.kind == kind);
+        let index = n.next().or(first.map(|s| s.index)).unwrap_or(0);
+        ui.invoke_slot_clicked(kind, index, 0);
+    }
     // HAZE_FAKE_TUNER=1: tuner page with a reading (A string 3.4 cents flat, low E tuned)
     if std::env::var_os("HAZE_FAKE_TUNER").is_some() {
         ui.set_audio_running(true);
@@ -111,7 +256,28 @@ pub fn render(
             }
         }
     }
-    // HAZE_PRACTICE_TAB=n: Practice page tab (0 Drums, 1 Looper, 2 Trainer, 3 Mixer, 4 Sound)
+    // HAZE_FAKE_STUDIO=1 (with HAZE_PAGE=8): a second track recording over a first take
+    if std::env::var_os("HAZE_FAKE_STUDIO").is_some() {
+        use slint::Model;
+        let rec = ui.global::<crate::Rec>();
+        rec.set_ready(true);
+        rec.set_status("".into());
+        rec.set_transport(2);
+        rec.set_time("0:21.4".into());
+        rec.set_playhead(0.46);
+        let rows = rec.get_tracks();
+        for (i, (fill, peak, length)) in [(0.82, 0.0, "0:38.1"), (0.46, 0.7, "0:21.4")]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(mut r) = rows.row_data(i) {
+                (r.fill, r.peak, r.length) = (fill, peak, length.into());
+                r.arm = i == 1;
+                rows.set_row_data(i, r);
+            }
+        }
+    }
+    // HAZE_PRACTICE_TAB=n: Practice page tab (0 Jam, 1 Drums, 2 Mixer, 3 Sound)
     if let Some(t) = std::env::var("HAZE_PRACTICE_TAB")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -183,6 +349,41 @@ pub fn render(
             position,
             button: PointerEventButton::Left,
         });
+    }
+    // HAZE_DRAG=x1,y1,x2,y2: press, move in steps and hold there; with ",drop" let go.
+    // HAZE_MENU=x,y: a right click
+    let numbers = |key: &str| -> Vec<f32> {
+        let v = std::env::var(key).unwrap_or_default();
+        v.split(',').filter_map(|x| x.trim().parse().ok()).collect()
+    };
+    let drag = numbers("HAZE_DRAG");
+    let menu = numbers("HAZE_MENU");
+    if drag.len() == 4 || menu.len() == 2 {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let at = slint::LogicalPosition::new;
+        slint::platform::update_timers_and_animations();
+        window.draw_if_needed(|_| {});
+        if let [x, y] = menu[..] {
+            let (position, button) = (at(x, y), PointerEventButton::Right);
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        }
+        if let [x1, y1, x2, y2] = drag[..] {
+            let button = PointerEventButton::Left;
+            let position = at(x1, y1);
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            for i in 1..=8 {
+                let t = i as f32 / 8.0;
+                let position = at(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+                window.dispatch_event(WindowEvent::PointerMoved { position });
+            }
+            if std::env::var("HAZE_DRAG").is_ok_and(|v| v.ends_with("drop")) {
+                let position = at(x2, y2);
+                window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            }
+        }
     }
     let mut buf = vec![PremultipliedRgbaColor::default(); (w * h) as usize];
     for _ in 0..4 {

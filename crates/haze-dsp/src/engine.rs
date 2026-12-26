@@ -2,12 +2,13 @@
 //! Both callbacks only touch preallocated buffers and atomics.
 
 use crate::chain::{Chain, Cmd, Trash};
+use crate::io::{Dither, Jitter, Quit, Ramp};
 use crate::params::{Meters, Params};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -224,13 +225,14 @@ pub struct Info {
     pub output: String,
     pub rate: u32,
     pub buffer: u32,
-    /// input buffer + ring prefill + output buffer + convolver partition, in ms
+    /// input buffer + ring prefill + output buffer + convolver partition + limiter, in ms
     pub latency_ms: f32,
 }
 
 pub struct Engine {
     _in: Option<cpal::Stream>,
     _out: cpal::Stream,
+    quit: Arc<Quit>,
     cmds: rtrb::Producer<Cmd>,
     trash: rtrb::Consumer<Trash>,
     loop_export: Option<(Box<[f32]>, usize)>,
@@ -338,12 +340,8 @@ impl Engine {
         // (input delivers a period at a time, output pulls its own quantum) plus jitter
         let target = (in_period as usize * 2).max(128);
         let sc = stream_cfg(out_ch as u16);
-        let jb = Jitter {
-            ring: ring_rx,
-            target,
-            primed: false,
-            live: in_stream.is_some(),
-        };
+        let jb = Jitter::new(ring_rx, target, in_stream.is_some(), rate as f32);
+        let quit = Arc::new(Quit::default());
         let out = match out_sup.sample_format() {
             cpal::SampleFormat::F32 => build_out::<f32>(
                 &out_dev,
@@ -353,6 +351,7 @@ impl Engine {
                 out_ch,
                 buffer as usize,
                 meters.clone(),
+                quit.clone(),
             ),
             cpal::SampleFormat::I16 => build_out::<i16>(
                 &out_dev,
@@ -362,6 +361,7 @@ impl Engine {
                 out_ch,
                 buffer as usize,
                 meters.clone(),
+                quit.clone(),
             ),
             cpal::SampleFormat::I32 => build_out::<i32>(
                 &out_dev,
@@ -371,6 +371,7 @@ impl Engine {
                 out_ch,
                 buffer as usize,
                 meters.clone(),
+                quit.clone(),
             ),
             f => return Err(format!("unsupported output format {f:?}")),
         }?;
@@ -382,10 +383,12 @@ impl Engine {
             } else {
                 0.0
             }
-            + crate::conv::B as f32;
+            + crate::conv::B as f32
+            + crate::blocks::limiter_latency(rate as f32) as f32;
         Ok(Engine {
             _in: in_stream,
             _out: out,
+            quit,
             cmds: h.cmds,
             trash: h.trash,
             loop_export: None,
@@ -405,6 +408,12 @@ impl Engine {
     pub fn send(&mut self, c: Cmd) -> bool {
         self.collect_trash();
         self.cmds.push(c).is_ok()
+    }
+
+    /// Room for one more command. `send` drops what does not fit, so ask first for anything
+    /// that must not be lost.
+    pub fn can_send(&self) -> bool {
+        !self.cmds.is_full()
     }
 
     /// Free objects the audio thread replaced. Call regularly from the UI thread.
@@ -428,6 +437,21 @@ impl Engine {
 
     pub fn load(&self) -> f32 {
         f32::from_bits(self.meters.load.load(Ordering::Relaxed))
+    }
+}
+
+impl Drop for Engine {
+    /// Fade out before the stream closes: about 15 ms, longer only when the device has stopped
+    /// asking for sound.
+    fn drop(&mut self) {
+        self.quit.ask.store(true, Ordering::Relaxed);
+        let t0 = Instant::now();
+        while !self.quit.done.load(Ordering::Relaxed) && t0.elapsed().as_millis() < 80 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // what the device still holds: the faded end
+        let left = self.info.buffer as f32 / self.info.rate as f32;
+        std::thread::sleep(Duration::from_secs_f32(left.min(0.05)));
     }
 }
 
@@ -581,54 +605,6 @@ impl ChannelPick {
     }
 }
 
-/// Input ring seen from the output callback: a jitter buffer. It starts (and restarts after
-/// running dry) only once `target` samples wait, so a late input costs one short gap
-/// instead of zeros sprinkled into every following block; surplus from the input's clock
-/// running fast is dropped back to the target.
-struct Jitter {
-    ring: rtrb::Consumer<f32>,
-    target: usize,
-    primed: bool,
-    /// false: no capture stream, the chain gets silence (DI player)
-    live: bool,
-}
-
-impl Jitter {
-    /// Fill `out` with input samples, or silence while (re)buffering.
-    fn read(&mut self, out: &mut [f32], meters: &Meters) {
-        let n = out.len();
-        let avail = self.ring.slots();
-        if !self.live || (!self.primed && avail < self.target + n) {
-            out.fill(0.0);
-            return;
-        }
-        if avail < n {
-            // ran dry: emit silence and wait for a full reserve again
-            self.primed = false;
-            meters.ring_underruns.fetch_add(1, Ordering::Relaxed);
-            out.fill(0.0);
-            return;
-        }
-        self.primed = true;
-        // the reserve may hold up to 4x target before the surplus is dropped (one click
-        // every few minutes on a fast input clock, never during normal jitter)
-        let surplus = avail.saturating_sub(n + self.target * 4);
-        if surplus > 0 {
-            let drop = avail - n - self.target;
-            if let Ok(c) = self.ring.read_chunk(drop) {
-                c.commit_all();
-            }
-            meters.ring_skips.fetch_add(1, Ordering::Relaxed);
-        }
-        if let Ok(c) = self.ring.read_chunk(n) {
-            let (a, b) = c.as_slices();
-            out[..a.len()].copy_from_slice(a);
-            out[a.len()..].copy_from_slice(b);
-            c.commit_all();
-        }
-    }
-}
-
 fn build_out<T: SizedSample + FromSample<f32>>(
     dev: &cpal::Device,
     sc: &cpal::StreamConfig,
@@ -637,6 +613,7 @@ fn build_out<T: SizedSample + FromSample<f32>>(
     ch: usize,
     buffer: usize,
     meters: Arc<Meters>,
+    quit: Arc<Quit>,
 ) -> Result<cpal::Stream, String> {
     // scratch sized for the largest callback we accept; bigger ones are processed in slices
     let max = buffer.max(1024) * 4;
@@ -644,6 +621,9 @@ fn build_out<T: SizedSample + FromSample<f32>>(
     let mut l = vec![0f32; max];
     let mut r = vec![0f32; max];
     let fs = chain.fs;
+    let mut ramp = Ramp::new(fs, quit);
+    let mut dither = (T::FORMAT == cpal::SampleFormat::I16).then(Dither::new);
+    let err_meters = meters.clone();
     let mut promoted = false;
     dev.build_output_stream(
         sc,
@@ -661,6 +641,18 @@ fn build_out<T: SizedSample + FromSample<f32>>(
                 let n = (frames - done).min(max);
                 ring.read(&mut inp[..n], &meters);
                 chain.process(&inp[..n], &mut l[..n], &mut r[..n]);
+                ramp.apply(&mut l[..n], &mut r[..n]);
+                if ch == 1 {
+                    // one speaker plays both sides, not the left one only
+                    for (l, r) in l[..n].iter_mut().zip(&r[..n]) {
+                        *l = 0.5 * (*l + r);
+                    }
+                }
+                if let Some(d) = &mut dither {
+                    for x in l[..n].iter_mut().chain(&mut r[..n]) {
+                        *x = d.tick(*x);
+                    }
+                }
                 for (i, f) in data[done * ch..(done + n) * ch].chunks_mut(ch).enumerate() {
                     f[0] = T::from_sample(l[i]);
                     if ch > 1 {
@@ -678,7 +670,10 @@ fn build_out<T: SizedSample + FromSample<f32>>(
                 meters.xruns.fetch_add(1, Ordering::Relaxed);
             }
         },
-        |e| eprintln!("haze-dsp output: {e}"),
+        move |e| {
+            err_meters.xruns.fetch_add(1, Ordering::Relaxed);
+            eprintln!("haze-dsp output: {e}");
+        },
         None,
     )
     .map_err(|e| e.to_string())

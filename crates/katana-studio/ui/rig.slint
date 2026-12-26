@@ -4,6 +4,7 @@
 // parameter; both read the same patch.
 import { T } from "theme.slint";
 import { Led, Icons, Tip } from "widgets.slint";
+import { Photo, Part } from "photo.slint";
 
 /// One knob on a pedal face: short label, position 0..1 and the displayed value.
 export struct PedalKnob {
@@ -12,6 +13,8 @@ export struct PedalKnob {
     text: string,
 }
 
+export enum PedalFinish { Standard, Screamer, Fuzz, Chorus, TapeEcho }
+
 export struct Pedal {
     title: string,
     type-name: string,
@@ -19,7 +22,9 @@ export struct Pedal {
     has-sw: bool,
     led: int,
     hue: color,
-    ink: color,
+    finish: PedalFinish,
+    /// graphic of the effect (`GearArt`)
+    art: int,
     movable: bool,
     is-amp: bool,
     /// container slot (Booster, Mod, FX, Pedal FX): the effect type is the name people know,
@@ -45,80 +50,6 @@ export component LedImg inherits Rectangle {
 
 // ---------------------------------------------------------------- blocks
 
-component Screw inherits Rectangle {
-    width: 6px;
-    height: 6px;
-    border-radius: 3px;
-    background: @linear-gradient(145deg, #fcf1da, #877e73, #302a24);
-    Rectangle { width: 4px; height: 1px; background: #2a2520; }
-}
-
-/// Turned nickel switch with a fixed washer and a moving plunger.
-component StompSwitch inherits Rectangle {
-    in property <bool> down;
-    in property <bool> hovered;
-    width: 36px;
-    height: 36px;
-    border-radius: 18px;
-    background: @linear-gradient(150deg, #fff4d8, #776758, #382f27, #eadbc1);
-    border-width: 1px;
-    border-color: hovered ? T.accent : #211b17;
-    drop-shadow-offset-y: 3px;
-    drop-shadow-blur: 4px;
-    drop-shadow-color: #000000a0;
-    Rectangle {
-        width: 29px;
-        height: 29px;
-        border-radius: 15px;
-        background: @linear-gradient(155deg, #41362b, #211d18, #8b8072);
-    }
-    Rectangle {
-        y: root.down ? 6px : 3px;
-        width: 24px;
-        height: 26px;
-        border-radius: 12px;
-        background: @linear-gradient(90deg, #342c25, #fff1dc, #71685b, #3e3830, #e1d7c6);
-        Rectangle {
-            y: 0;
-            width: 24px;
-            height: 23px;
-            border-radius: 12px;
-            background: @linear-gradient(138deg, #fff5e3, #aa9b85, #e6d9c4, #655648);
-            border-width: 1px;
-            border-color: #fff3dc;
-        }
-    }
-}
-
-/// A family-specific screen print passes behind the footswitch.
-component EnamelPrint inherits Rectangle {
-    in property <int> kind;
-    in property <color> ink;
-    height: 46px;
-    // IDs follow the same Panel.nodes order as Glyphs.
-    property <string> curve: kind == 0 ? "M0 22 H17 V6 H83 V22 H100"
-        : kind == 1 ? "M0 24 L46 2 L100 24"
-        : kind == 2 ? "M0 26 L36 3 L64 25 L100 2"
-        : kind == 4 ? "M0 21 L12 21 L21 6 L35 26 L67 6 L77 20 L86 10 L100 10"
-        : kind == 6 ? "M0 8 H100"
-        : kind == 8 || kind == 9 ? "M0 25 L17 4 L34 25 L51 7 L68 25 L85 10 L100 25"
-        : kind == 10 ? "M0 26 C24 -5 76 -5 100 26"
-        : "M0 14 C9 0 16 0 25 14 S41 28 50 14 S66 0 75 14 S91 28 100 14";
-    for i in 5: Path {
-        x: 0;
-        y: 3px + i * 4px;
-        width: parent.width;
-        height: 26px;
-        viewbox-width: 100;
-        viewbox-height: 28;
-        fit: fill;
-        commands: root.curve;
-        stroke: root.ink.with-alpha(0.42 - 0.06 * i);
-        stroke-width: 1.3px;
-        fill: transparent;
-    }
-}
-
 /// Side jack: the patch cable plugs in here.
 component Jack inherits Rectangle {
     width: 6px;
@@ -127,77 +58,15 @@ component Jack inherits Rectangle {
     background: @linear-gradient(180deg, #463f36, #f3e5cd, #988772, #362e26);
 }
 
-/// Jewel status LED with a soft halo when lit.
-component Jewel inherits Rectangle {
-    in property <color> c;
-    in property <bool> lit;
-    width: 22px;
-    height: 22px;
-    Rectangle {
-        visible: lit;
-        border-radius: T.r-pill;
-        background: c.with-alpha(0.22);
-    }
-    Rectangle {
-        width: 12px;
-        height: 12px;
-        border-radius: T.r;
-        background: T.ill-000000a0;
-        Rectangle {
-            width: 8px;
-            height: 8px;
-            border-radius: T.r-sm;
-            background: lit ? c : T.ill-2a2d35;
-            Rectangle {
-                x: 1.5px;
-                y: 1.5px;
-                width: 3px;
-                height: 3px;
-                border-radius: T.r-xs;
-                background: lit ? T.ill-ffffffb0 : T.fill-press;
-            }
-        }
-    }
-}
-
-/// Chicken-skirt knob: black cap, silver skirt, white pointer (-135°..+135°).
-component FaceKnob inherits Rectangle {
-    in property <float> norm;
-    in property <length> size: 22px;
-    property <angle> a: (-135 + 270 * clamp(norm, 0, 1)) * 1deg;
-    width: size;
-    height: size;
-    border-radius: size / 2;
-    background: @linear-gradient(160deg, #6c6255, #171513, #090908);
-    border-width: 1px;
-    border-color: #141210;
-    drop-shadow-blur: 3px;
-    drop-shadow-offset-y: 2px;
-    drop-shadow-color: #000000a0;
-    Rectangle {
-        width: root.size - 4px;
-        height: self.width;
-        border-radius: self.width / 2;
-        background: @linear-gradient(145deg, #766e62, #37332d, #151412, #2e2a26);
-    }
-    Path {
-        width: root.size;
-        height: root.size;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        stroke: T.ill-f4f5f7;
-        stroke-width: 2px;
-        MoveTo { x: 12 + 3 * Math.sin(root.a); y: 12 - 3 * Math.cos(root.a); }
-        LineTo { x: 12 + 11 * Math.sin(root.a); y: 12 - 11 * Math.cos(root.a); }
-    }
-}
-
-/// Classic enamel stompbox, top-down: a row of knobs (the block's main params, pointer shows the
-/// real value), jewel LED, silkscreened name and subtype, metal footswitch (click = bypass).
-/// The amp is drawn as a small head: brushed panel with its knobs, tolex, grille cloth.
+/// A pedal of the Haze series from above (src/photo.rs draws it): bronze deck with a row of knobs
+/// (the block's main params, pointer shows the real value), pane with name, subtype and the
+/// graphic of the effect, which glows in the colour of the block while it is on; metal footswitch
+/// (click = bypass). The amp is its combo: panel with knobs, below it the cloth with the script.
 /// Body click selects the block for the inspector, drag reorders it. Hover shows knob values.
 export component PedalView inherits Rectangle {
     in property <Pedal> p;
+    /// colour of the lines on the cloth of the amp
+    in property <color> amp-glow;
     in property <bool> selected;
     in property <bool> ghost;
     in property <bool> lifted;
@@ -212,23 +81,15 @@ export component PedalView inherits Rectangle {
     /// distance from the top of the box to the centre of its side jacks (cables run there)
     out property <length> jack-y: 62px;
     property <length> press-x;
+    property <bool> show-type-first: T.effect-names && p.type-name != ""
+        && (p.type-first || p.finish == PedalFinish.TapeEcho);
     property <bool> bypassed: p.has-sw && !p.on;
-    property <color> led-c: p.led == 2 ? T.led-red : p.led == 3 ? T.led-yellow : T.led-green;
     property <int> nk: p.knobs.length;
     property <length> ks: clamp((root.width - 14px) / 3 - 6px, 16px, 24px);
     // two knobs spread a little wider than three
     property <length> kpitch: (root.width - 10px) / (root.nk == 2 ? 2.4 : 3);
     property <length> kx0: (root.width - root.nk * root.kpitch) / 2;
-    // bypassed: enclosure loses most of its colour and the silkscreen fades, so on/off reads
-    // at a glance (not just a slightly darker box)
-    property <color> body-c: bypassed
-        ? hsv(p.hue.to-hsv().hue, p.hue.to-hsv().saturation * 0.42, 0.25)
-        : hsv(p.hue.to-hsv().hue, p.hue.to-hsv().saturation * 0.86, p.hue.to-hsv().value);
-    property <color> ink-1: bypassed ? #d1cbc3 : p.ink;
-    property <color> ink-2: ink-1.with-alpha(0.9);
-    property <color> ink-k: ink-1;
-    // amp head legends: dark on the ivory Studio panel, white on the black Katana panel
-    property <color> amp-ink: T.katana ? T.ill-ececec : T.accent-ink;
+    property <color> cream: #f4e8d4;
     callback toggled;
     callback clicked;
     callback drag-start;
@@ -254,12 +115,12 @@ export component PedalView inherits Rectangle {
 
         if selected: Path {
             x: (parent.width - self.width) / 2;
-            y: parent.height + 6px;
+            y: -13px;
             width: 16px;
             height: 7px;
             viewbox-width: 16;
             viewbox-height: 7;
-            commands: "M0 0 H16 L8 7 Z";
+            commands: "M0 7 H16 L8 0 Z";
             fill: T.accent;
         }
         if selected: Rectangle {
@@ -274,80 +135,52 @@ export component PedalView inherits Rectangle {
         Jack { x: -5px; y: root.jack-y - 6px; }
         Jack { x: parent.width - 1px; y: root.jack-y - 6px; }
 
-        // ------------------------------------------------ enclosure: die-cast box, powder coat
-        Rectangle {
+        // ------------------------------------------------ enclosure
+        if lifted || p.is-amp: Rectangle {
             border-radius: T.r;
-            // Cast shadow grows as the box lifts.
             drop-shadow-blur: lifted ? 24px : 6px;
             drop-shadow-offset-y: lifted ? 16px : 4px;
             drop-shadow-color: T.ill-000000d0;
-            background: p.is-amp ? T.ill-212226 : root.body-c;
+            background: #111010;
         }
-        Rectangle {
-            border-radius: T.r;
-            clip: true;
-            Image {
-                width: parent.width;
-                height: parent.height;
-                source: @image-url("tex/brushed.png");
-                opacity: 0.13;
-                horizontal-tiling: repeat;
-                vertical-tiling: repeat;
-            }
-            Rectangle {
-                background: @linear-gradient(180deg, #ffffff85 0%, #ffffff16 3%, #0000000d 52%, #00000020 96%, #0000009e 100%);
-            }
-            Rectangle {
-                background: @linear-gradient(90deg, #0000007a 0%, #ffffff1f 3%, #ffffff00 12%, #00000000 91%, #00000055 100%);
-            }
-            if !p.is-amp: EnamelPrint {
-                y: parent.height - 51px;
-                width: parent.width;
-                kind: p.kind;
-                ink: root.ink-1;
-            }
+        if !p.is-amp: Image {
+            x: -10px;
+            y: -10px;
+            width: parent.width + 20px;
+            height: parent.height + 20px;
+            source: Photo.haze-mini(p.art, p.hue, !root.bypassed, root.width, root.height, 1px / 1phx);
         }
-        // edge
-        Rectangle {
-            border-radius: T.r;
-            border-width: 1px;
-            border-color: p.is-amp ? T.edge-hi : root.body-c.darker(0.5);
+        if p.is-amp: Image {
+            width: parent.width;
+            height: parent.height;
+            source: Photo.mini-amp(root.amp-glow, root.width, root.height, 74px, 1px / 1phx);
         }
-
-        // ------------------------------------------------ amp head panel (behind its knobs)
+        // the pilot lamp of the amp carries the engine mode
         if p.is-amp: Rectangle {
-            x: 5px;
-            y: 5px;
-            width: parent.width - 10px;
-            height: 68px;
-            border-radius: T.r;
-            // ivory control panel: the amp stays neutral, its pilot lamp carries the engine mode
-            background: T.katana ? T.ill-1a1a1b : T.ill-e4dcc8;
+            x: parent.width - 18px;
+            y: 62px;
+            width: 7px;
+            height: 7px;
+            border-radius: T.r-xs;
+            background: T.engine;
             border-width: 1px;
-            border-color: T.ill-00000050;
-            Rectangle {
-                x: parent.width - 13px;
-                y: 51px;
-                width: 7px;
-                height: 7px;
-                border-radius: T.r-xs;
-                background: T.engine;
-                border-width: 1px;
-                border-color: T.ill-00000060;
-            }
+            border-color: T.ill-00000060;
         }
 
         // ------------------------------------------------ knobs + labels / values
         for k[i] in p.knobs: Rectangle {
             x: root.kx0 + i * root.kpitch;
-            y: p.is-amp ? 10px : 9px;
+            y: p.is-amp ? 10px : 8px;
             width: root.kpitch;
             height: root.ks + 14px;
-            FaceKnob {
+            Image {
+                // the picture has the shadow of the knob around it
+                property <length> d: round(root.ks / 0.7 / 1px) * 1px;
                 x: (parent.width - self.width) / 2;
-                y: 0;
-                size: root.ks;
-                norm: k.norm;
+                y: (root.ks - self.height) / 2;
+                width: d;
+                height: d;
+                source: Photo.knob(0, k.norm, d, 1px / 1phx);
             }
             if i == root.knob-focus && root.selected: Rectangle {
                 x: (parent.width - root.ks) / 2 - 3px;
@@ -369,69 +202,66 @@ export component PedalView inherits Rectangle {
                     : k.label == "Release" ? "Rel" : k.label == "Thresh" ? "Thr" : k.label;
                 horizontal-alignment: center;
                 overflow: elide;
-                color: p.is-amp ? root.amp-ink : root.ink-k;
+                color: root.bypassed && !root.hovered ? root.cream.with-alpha(0.62) : root.cream;
                 font-family: T.pedal;
                 font-size: root.kpitch >= 36px ? 12px : root.kpitch >= 31px ? 11px : 10px;
                 font-weight: 600;
             }
         }
 
-        // ------------------------------------------------ stompbox face
+        // ------------------------------------------------ name, lamp, footswitch
         if !p.is-amp: Rectangle {
-            for side in 2: Rectangle {
-                x: side == 0 ? 9px : parent.width / 2 + 14px;
-                y: root.jack-y;
-                width: parent.width / 2 - 23px;
-                height: 1px;
-                background: root.ink-1.with-alpha(0.32);
-            }
-            Jewel {
-                x: (parent.width - self.width) / 2;
-                y: root.jack-y - 11px;
-                c: root.led-c;
-                lit: p.on;
-            }
             Text {
-                x: 6px;
-                y: sub.text == "" ? 76px : 69px;
-                width: parent.width - 12px;
-                text: (p.type-first && T.effect-names && p.type-name != "" ? p.type-name : p.title).to-uppercase();
+                x: 7px;
+                y: sub.text == "" ? 66px : 60px;
+                width: parent.width - 14px;
+                text: (root.show-type-first ? p.type-name : p.title).to-uppercase();
                 horizontal-alignment: center;
                 overflow: elide;
-                color: root.ink-1;
+                color: root.bypassed ? root.cream.with-alpha(0.6) : root.cream;
                 font-family: T.pedal;
-                font-size: self.text.character-count > 10 ? (root.width >= 106px ? 15px : 12px) : root.width >= 106px ? 18px : 15px;
+                font-size: self.text.character-count > 10 ? (root.width >= 106px ? 14px : 11px) : root.width >= 106px ? 17px : root.width >= 84px ? 15px : 13px;
                 letter-spacing: root.width >= 106px && self.text.character-count <= 10 ? 0.8px : 0px;
                 font-weight: 700;
             }
             sub := Text {
-                x: 6px;
-                y: 91px;
-                width: parent.width - 12px;
-                text: p.type-first && T.effect-names && p.type-name != "" ? p.title.to-uppercase() : p.type-name;
+                x: 7px;
+                y: 78px;
+                width: parent.width - 14px;
+                text: root.show-type-first ? p.title.to-uppercase() : p.type-name;
                 horizontal-alignment: center;
                 overflow: elide;
-                color: root.ink-2;
+                color: root.cream.with-alpha(root.bypassed ? 0.5 : 0.78);
                 font-family: T.pedal;
-                font-size: p.type-first && T.effect-names ? 10.5px : 11.5px;
-                font-weight: p.type-first && T.effect-names ? 600 : 500;
-                letter-spacing: p.type-first && T.effect-names ? 0.8px : 0;
+                font-size: 10.5px;
+                font-weight: root.show-type-first ? 600 : 500;
+                letter-spacing: root.show-type-first ? 0.8px : 0;
             }
-            StompSwitch {
-                y: parent.height - 46px;
-                down: sw-ta.pressed;
-                hovered: sw-ta.has-hover;
+            Part {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - 48px;
+                width: 42px;
+                height: 42px;
+                name: sw-ta.pressed ? "foot-down" : "foot-up";
             }
-            Screw { x: 7px; y: parent.height - 12px; }
-            Screw { x: parent.width - 13px; y: parent.height - 12px; }
-        }
-        // bypassed: the box sits in the dark, its lamp is off
-        if bypassed && !lifted: Rectangle {
-            border-radius: T.r;
-            background: #00000018;
+            if sw-ta.has-hover: Rectangle {
+                y: parent.height - 44px;
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                border-width: 1px;
+                border-color: T.accent;
+            }
+            if p.has-sw: Part {
+                x: parent.width - 23px;
+                y: parent.height - 36px;
+                width: 18px;
+                height: 18px;
+                name: !p.on ? "lamp-off" : p.led == 2 ? "lamp-red" : p.led == 3 ? "lamp-yellow" : "lamp-green";
+            }
         }
 
-        // ------------------------------------------------ amp head: name, model, grille
+        // ------------------------------------------------ amp: name and model
         if p.is-amp: Rectangle {
             Text {
                 x: 6px;
@@ -439,7 +269,7 @@ export component PedalView inherits Rectangle {
                 width: parent.width - 12px;
                 text: p.title;
                 horizontal-alignment: center;
-                color: root.amp-ink;
+                color: root.cream;
                 font-family: T.pedal;
                 font-size: 16px;
                 font-weight: 700;
@@ -459,24 +289,6 @@ export component PedalView inherits Rectangle {
                 font-family: T.pedal;
                 font-size: 12px;
                 font-weight: 600;
-            }
-            Rectangle {
-                x: 5px;
-                y: 110px;
-                width: parent.width - 10px;
-                height: parent.height - 115px;
-                border-radius: T.r-sm;
-                clip: true;
-                Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: @image-url("art/haze-grille.png");
-                    source-clip-x: 44;
-                    source-clip-y: 45;
-                    source-clip-width: 392;
-                    source-clip-height: 150;
-                    image-fit: fill;
-                }
             }
         }
 
@@ -570,74 +382,12 @@ export component PedalView inherits Rectangle {
 }
 
 
-// ---------------------------------------------------------------- signal chain
-
-/// IN / OUT terminal of the chain.
-/// IN / OUT terminal: a round badge on the cable line (guitar in, speaker cabinet out) with its
-/// label underneath. The badge centre sits 20px below the top so the cable meets it in the middle.
-export component ChainNode inherits Rectangle {
-    in property <string> text;
-    in property <bool> hot;
-    in property <bool> out;
-    width: 40px;
-    height: 58px;
-    Rectangle {
-        y: 0;
-        width: 40px;
-        height: 40px;
-        border-radius: T.r-pill;
-        background: T.panel-hi;
-        border-width: 1.5px;
-        border-color: hot ? T.engine : T.line-hi;
-        Path {
-            width: 24px;
-            height: 24px;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            stroke: hot ? T.engine : T.text-2;
-            stroke-width: 1.5px;
-            fill: transparent;
-            commands: out
-                // speaker cabinet: box, cone, dust cap, logo strip
-                ? "M5.5 3 L18.5 3 A2.5 2.5 0 0 1 21 5.5 L21 18.5 A2.5 2.5 0 0 1 18.5 21 L5.5 21 A2.5 2.5 0 0 1 3 18.5 L3 5.5 A2.5 2.5 0 0 1 5.5 3 Z M12 9 A4.75 4.75 0 1 0 12 18.5 A4.75 4.75 0 1 0 12 9 Z M12 12.3 A1.45 1.45 0 1 0 12 15.2 A1.45 1.45 0 1 0 12 12.3 Z M9 6 L15 6"
-                // electric guitar: body, neck, headstock, pickups
-                : "M13.2 10.8 L19.6 4.4 M18.2 2.6 L21.4 5.8 M11.4 9.2 C9.9 7.9 7.6 8.4 7 10.1 C6.6 11.2 5.4 11.4 4.4 12.1 C2.5 13.6 2.8 17.1 5 19.1 C7.1 21.2 10.4 21.5 11.9 19.6 C12.6 18.6 12.8 17.4 13.9 17 C15.6 16.4 16.1 14.1 14.8 12.6 Z M7.6 14.4 L9.6 16.4 M9.4 12.6 L11.4 14.6";
-        }
-    }
-    Text {
-        y: 43px;
-        text: root.text;
-        horizontal-alignment: center;
-        color: hot ? T.engine : T.text-3;
-        font-family: T.mono;
-        font-weight: 700;
-        font-size: 11px;
-        letter-spacing: 1px;
-    }
-}
-
-/// Signal wire between blocks.
-/// Patch cable between jacks.
+/// Cable between two blocks, drawn like the ones of the PC signal map. Amber while the preset is
+/// the one playing on the amp.
 export component Wire inherits Rectangle {
     in property <bool> hot;
+    property <color> c: hot ? T.engine : T.path(0);
     height: 3px;
-    // rubber jacket, lit seam when the tone is playing on the amp
-    Rectangle {
-        y: -1.5px;
-        height: 6px;
-        border-radius: T.r-sm;
-        background: @linear-gradient(180deg, #1d1b19, #5d554b, #151411, #070605);
-    }
-    if hot: Rectangle { y: 0; height: 1px; x: 4px; width: parent.width - 8px; background: T.engine.with-alpha(0.7); }
-    // right-angle plug boots at both ends
-    for e in 2: Rectangle {
-        x: e == 0 ? 0 : parent.width - self.width;
-        y: -4.5px;
-        width: Math.min(7px, parent.width / 2);
-        height: 12px;
-        border-radius: T.r-xs;
-        background: @linear-gradient(180deg, #5b5148, #dbccb4, #877864, #372f28);
-        border-width: 1px;
-        border-color: T.ill-000000;
-    }
+    Rectangle { y: -3px; height: 9px; background: root.c.with-alpha(0.16); }
+    Rectangle { y: 0; height: 3px; background: root.c; }
 }

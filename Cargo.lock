@@ -604,6 +604,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "clack-common"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ca905d78f46117492bce49e64a765f8b3f5c71794486a1369242721860e2640"
+dependencies = [
+ "bitflags 2.13.2",
+ "clap-sys",
+]
+
+[[package]]
+name = "clack-extensions"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "733d43b7ebd76a65931e8de2aa077200add4902514f4bda941c99326c14937dd"
+dependencies = [
+ "bitflags 2.13.2",
+ "clack-common",
+ "clack-host",
+ "clack-plugin",
+ "clap-sys",
+]
+
+[[package]]
+name = "clack-host"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "103a00f784a6477d82dc4580ea125e875074729c2703ccb29e5e9fb40bea5308"
+dependencies = [
+ "clack-common",
+ "clack-plugin",
+ "clap-sys",
+ "libloading",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "clack-plugin"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d36954ed91d485b42f8329b12618e6ec398cc806a8e1f5ae8a50ccaba1d9b94f"
+dependencies = [
+ "clack-common",
+ "clap-sys",
+]
+
+[[package]]
 name = "clang-sys"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -613,6 +659,12 @@ dependencies = [
  "libc",
  "libloading",
 ]
+
+[[package]]
+name = "clap-sys"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a76abbdb2907f6fd97fb6bc0b7be96b77d328f2dd9669d1075cc03369ed22154"
 
 [[package]]
 name = "clipboard-win"
@@ -646,6 +698,12 @@ name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
+
+[[package]]
+name = "com-scrape-types"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ce183b975b8fc736a20919c4002717255fbd867df575c792aeefa9a56a73ad0"
 
 [[package]]
 name = "combine"
@@ -1614,14 +1672,48 @@ dependencies = [
 
 [[package]]
 name = "haze-dsp"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "cpal",
  "hound",
  "libc",
  "realfft",
  "rtrb",
+ "serde",
  "serde_json",
+]
+
+[[package]]
+name = "haze-keys"
+version = "0.7.0"
+dependencies = [
+ "cpal",
+ "hound",
+ "libc",
+ "midir",
+ "png 0.18.1",
+ "psr-core",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
+name = "haze-plugin"
+version = "0.7.0"
+dependencies = [
+ "clack-extensions",
+ "clack-host",
+ "clack-plugin",
+ "haze-dsp",
+ "katana-core",
+ "libloading",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "vst3",
 ]
 
 [[package]]
@@ -2346,14 +2438,14 @@ dependencies = [
 
 [[package]]
 name = "katana-art"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "png 0.17.16",
 ]
 
 [[package]]
 name = "katana-core"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2361,7 +2453,7 @@ dependencies = [
 
 [[package]]
 name = "katana-midi"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "katana-core",
  "libc",
@@ -2371,15 +2463,18 @@ dependencies = [
 
 [[package]]
 name = "katana-studio"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.2.17",
  "haze-dsp",
+ "hound",
  "katana-core",
  "katana-midi",
+ "kurbo",
  "libc",
  "png 0.18.1",
+ "serde",
  "serde_json",
  "sha2",
  "slint",
@@ -2388,6 +2483,7 @@ dependencies = [
  "ureq",
  "windows-sys 0.61.2",
  "winresource",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2629,6 +2725,12 @@ dependencies = [
  "web-sys",
  "windows 0.56.0",
 ]
+
+[[package]]
+name = "midly"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "207d755f4cb882d20c4da58d707ca9130a0c9bc5061f657a4f299b8e36362b7a"
 
 [[package]]
 name = "minimal-lexical"
@@ -3040,6 +3142,7 @@ checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]
@@ -3545,6 +3648,20 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+
+[[package]]
+name = "psr-core"
+version = "0.7.0"
+dependencies = [
+ "midly",
+]
+
+[[package]]
+name = "psr-probe"
+version = "0.7.0"
+dependencies = [
+ "midir",
+]
 
 [[package]]
 name = "pulldown-cmark"
@@ -4141,6 +4258,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",
@@ -4924,6 +5042,15 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vst3"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e31e3fe7a6f028ded8c5a9984cf283319e6dc63572c9b71da1d4ee9d71d3b6bf"
+dependencies = [
+ "com-scrape-types",
+]
 
 [[package]]
 name = "vtable"

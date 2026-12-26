@@ -10,20 +10,25 @@ name = "haze"
 path = "src/main.rs"
 
 [dependencies]
-haze-dsp = { version = "0.6.1", path = "../haze-dsp" }
+haze-dsp = { version = "0.7.0", path = "../haze-dsp" }
 katana-core = { path = "../katana-core" }
 katana-midi = { path = "../katana-midi" }
 # already in the tree via slint; golden PNGs of `haze snapshot-check`
 png = "0.18"
+# also in the tree via slint; the photographed gear of PC mode (src/photo.rs)
+zune-jpeg = "0.5"
+# also in the tree via slint; outlines of the graphics on the pedals (src/photo.rs)
+kurbo = "0.13"
 # TONE3000 IR picker: HTTPS (rustls, no OpenSSL), PKCE S256; only on a click, no background traffic
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 sha2 = "0.10"
 tempfile = "3"
 base64 = "0.22"
 getrandom = "0.2"
+serde.workspace = true
 serde_json.workspace = true
 # CPU software renderer only: no GL/Vulkan context, partial redraws, small RSS.
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "unstable-winit-030"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2"
@@ -35,3 +40,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 slint-build = "1.19"
 # exe icon + version info on Windows (build script only; nothing at run time)
 winresource = "0.1"
+
+[dev-dependencies]
+hound = "3.5.1"

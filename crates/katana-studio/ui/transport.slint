@@ -1,0 +1,232 @@
+// The bar at the foot of PC mode: levels, tuner, the recorder's transport with the speed and the
+// pitch of what it plays, and the metronome. The recorder itself is a page (page-studio.slint);
+// both talk to the same global. Nothing here moves while nothing plays.
+import { T } from "theme.slint";
+import { Icon, Icons, Tip } from "widgets.slint";
+import { Rec, RecTrack, Slider } from "page-studio.slint";
+
+/// Square key with an icon or a few letters.
+component BarKey inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> lit;
+    in property <color> tint: T.accent;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: icon != "" ? 32px : max(32px, t.preferred-width + 16px);
+    height: 28px;
+    border-radius: 5px;
+    background: lit ? root.tint.with-alpha(0.22) : ba.has-hover && root.enabled ? #ffffff1c : #ffffff0c;
+    border-width: 1px;
+    border-color: lit ? root.tint : #ffffff14;
+    opacity: root.enabled ? 1 : 0.55;
+    if root.icon != "": Icon { d: root.icon; size: 16px; tint: root.lit ? root.tint : T.text; }
+    t := Text { visible: root.icon == ""; text: root.text; color: root.lit ? root.tint : T.text; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+    ba := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    if ba.has-hover && root.tip != "": Tip { text: root.tip; x: 0px; y: -34px; }
+}
+
+component Small inherits Text {
+    color: T.text-2;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+component Cell inherits VerticalLayout {
+    horizontal-stretch: 0;
+    alignment: center;
+}
+
+component Gap inherits Rectangle {
+    horizontal-stretch: 1;
+}
+
+component Rule inherits Rectangle {
+    horizontal-stretch: 0;
+    width: 1px;
+    background: #ffffff14;
+}
+
+/// Level with its meter under the fader.
+component Level inherits Rectangle {
+    in property <string> name;
+    in property <float> value;
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <float> level;
+    in property <bool> clipped;
+    callback changed-to(float);
+    callback let-go;
+    horizontal-stretch: 0;
+    Small { x: 0; y: 5px; text: root.name; color: root.clipped ? T.led-red : T.text-3; }
+    Small { x: parent.width - self.width; y: 5px; text: (root.value > 0 ? "+" : "") + round(root.value * 10) / 10 + " dB"; color: T.text-2; }
+    sl := Slider {
+        x: -6px;
+        y: 15px;
+        width: parent.width + 12px;
+        value: root.value;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        changed-to(v) => { root.changed-to(v); }
+        changed pressed => { if !self.pressed { root.let-go(); } }
+    }
+    Rectangle {
+        y: 38px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: #000000;
+        clip: true;
+        Rectangle { x: 0; width: parent.width * min(1, root.level); background: root.clipped ? T.led-red : T.led-green; }
+    }
+}
+
+export component TransportBar inherits Rectangle {
+    in property <float> in-level;
+    in property <float> out-level;
+    in property <bool> in-clip;
+    in property <bool> out-clip;
+    in property <float> in-gain;
+    in property <float> out-gain;
+    in property <bool> engine;
+    in property <string> note;
+    in property <float> cents;
+    in property <bool> ringing;
+    in property <int> bpm;
+    in property <int> time-sig;
+    in property <bool> click;
+    /// "in" or "out" in dB; `gain-done` once the hand lets go
+    callback gain(string, float);
+    callback gain-done;
+    callback tuner;
+    callback recorder;
+    callback click-toggled;
+    callback time-sig-picked(int);
+    callback bpm-changed(int);
+    callback tap;
+    property <bool> tight: self.width < 1420px;
+    property <bool> tiny: self.width < 1200px;
+    property <length> fader: tight ? 92px : 130px;
+    height: 48px;
+    background: @linear-gradient(180deg, #1c1917, #121010);
+    Rectangle { y: 0; height: 1px; background: #ffffff14; }
+    TouchArea { }
+    HorizontalLayout {
+        x: 0;
+        width: root.width;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: root.tight ? 8px : 12px;
+        Level { width: root.fader; name: "Input"; value: root.in-gain; minimum: -24; maximum: 24; level: root.in-level; clipped: root.in-clip; changed-to(v) => { root.gain("in", v); } let-go => { root.gain-done(); } }
+        Rule { }
+        // the tuner listens all the time: its note is here, its page a click away
+        Cell {
+            tn := Rectangle {
+                width: 66px;
+                height: 34px;
+                border-radius: 5px;
+                background: ta.has-hover ? #1d1a18 : #0a0908;
+                border-width: 1px;
+                border-color: #ffffff18;
+                Text { y: 3px; text: root.ringing ? root.note : "Tuner"; color: root.ringing ? (abs(root.cents) < 4 ? T.led-green : T.accent) : T.text-3; font-family: T.display; font-size: root.ringing ? 16px : 11px; font-weight: 700; height: 20px; vertical-alignment: center; }
+                Rectangle { y: 26px; width: 54px; height: 2px; background: #ffffff18; }
+                Rectangle { x: 32px + clamp(root.ringing ? root.cents : 0, -50, 50) / 50 * 26px; y: 23px; width: 2px; height: 8px; background: root.ringing ? (abs(root.cents) < 4 ? T.led-green : T.accent) : T.text-3; }
+                ta := TouchArea { mouse-cursor: pointer; clicked => { root.tuner(); } }
+            }
+        }
+        Gap { }
+        // the eight tracks: what holds a take, what is armed
+        if !root.tiny: Cell {
+            Rectangle {
+                width: 84px;
+                height: 34px;
+                border-radius: 5px;
+                background: tr.has-hover ? #ffffff14 : transparent;
+                Small { x: 4px; y: 3px; text: "Tracks"; }
+                HorizontalLayout {
+                    x: 4px;
+                    y: 18px;
+                    height: 11px;
+                    width: 76px;
+                    spacing: 2px;
+                    for i in 8: Rectangle {
+                        property <RecTrack> t: Rec.tracks[i];
+                        horizontal-stretch: 1;
+                        border-radius: 2px;
+                        background: t.fill > 0 ? T.accent.with-alpha(t.mute ? 0.3 : 0.9) : #ffffff18;
+                        border-width: t.arm ? 1px : 0px;
+                        border-color: T.led-red;
+                    }
+                }
+                tr := TouchArea { mouse-cursor: pointer; clicked => { root.recorder(); } }
+                if tr.has-hover: Tip { text: "Open the 8-track recorder"; x: 0px; y: -34px; }
+            }
+        }
+        Cell { BarKey { icon: "M18.5 6 L9 12 L18.5 18 Z M6 6 L6 18"; tip: "Back to the start"; enabled: root.engine && Rec.transport != 2; clicked => { Rec.rewind(); } } }
+        Cell { BarKey { icon: Rec.transport != 0 ? "M7 7 L17 7 L17 17 L7 17 Z" : "M8 5.5 L18.5 12 L8 18.5 Z"; tip: Rec.transport != 0 ? "Stop" : "Play the tracks"; tint: T.led-green; lit: Rec.transport == 1; enabled: root.engine; clicked => { Rec.set-transport(Rec.transport != 0 ? 0 : 1); } } }
+        Cell { BarKey { icon: "M12 6 A6 6 0 1 0 12 18 A6 6 0 1 0 12 6 Z M12 9.5 A2.5 2.5 0 1 0 12 14.5 A2.5 2.5 0 1 0 12 9.5 Z"; tip: "Record on the armed tracks"; tint: T.led-red; lit: Rec.transport == 2; enabled: root.engine && !Rec.exporting; clicked => { Rec.set-transport(Rec.transport == 2 ? 0 : 2); } } }
+        Cell { BarKey { icon: "M7 8 L17 8 A3 3 0 0 1 20 11 L20 12 M17 16 L7 16 A3 3 0 0 1 4 13 L4 12 M14.5 5.5 L17 8 L14.5 10.5 M9.5 13.5 L7 16 L9.5 18.5"; tip: "Go round between the marks of the recorder"; lit: Rec.looped; enabled: root.engine; clicked => { Rec.set-looped(!Rec.looped); } } }
+        Rectangle {
+            horizontal-stretch: 0;
+            width: root.tight ? 74px : 150px;
+            Rectangle { height: 34px; border-radius: 5px; background: #0a0908; border-width: 1px; border-color: #ffffff18; }
+            Text { x: 0; width: 74px; text: Rec.time; color: Rec.transport == 2 ? T.led-red : T.text; font-family: T.mono; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            // bar, beat and sixteenth at the tempo of the metronome
+            if !root.tight: Text { x: 72px; width: 76px; text: Rec.bars; color: T.text-2; font-family: T.mono; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        // speed and pitch of the tracks, each without the other
+        Rectangle {
+            horizontal-stretch: 0;
+            width: root.tight ? 92px : 130px;
+            opacity: Rec.transport == 2 ? 0.45 : 1;
+            Small { x: 0; y: 5px; text: "Speed"; }
+            Small { x: parent.width - self.width; y: 5px; text: round(Rec.speed * 100) + " %"; color: Rec.speed == 1 ? T.text-2 : T.accent; }
+            Slider { x: -6px; y: 17px; width: parent.width + 12px; value: Rec.speed-at; home: 0.5; changed-to(v) => { Rec.set-speed(v); } }
+        }
+        Rectangle {
+            horizontal-stretch: 0;
+            width: root.tight ? 84px : 110px;
+            opacity: Rec.transport == 2 ? 0.45 : 1;
+            Small { x: 0; y: 5px; text: "Pitch"; }
+            Small { x: parent.width - self.width; y: 5px; text: (Rec.pitch > 0 ? "+" : "") + Rec.pitch + " st"; color: Rec.pitch == 0 ? T.text-2 : T.accent; }
+            Slider { x: -6px; y: 17px; width: parent.width + 12px; value: Rec.pitch; minimum: -12; maximum: 12; home: 0; changed-to(v) => { Rec.set-pitch(round(v)); } }
+        }
+        Gap { }
+        Cell { BarKey { icon: "M9 4.5 L15 4.5 L18.5 19.5 L5.5 19.5 Z M12 15.5 L17.5 6.5"; tip: "Metronome"; lit: root.click; enabled: root.engine; clicked => { root.click-toggled(); } } }
+        if !root.tiny: Cell { BarKey { text: ["4/4", "3/4", "6/8"][root.time-sig]; tip: "Time signature"; clicked => { root.time-sig-picked(mod(root.time-sig + 1, 3)); } } }
+        Rectangle {
+            horizontal-stretch: 0;
+            width: 58px;
+            Rectangle {
+                height: 34px;
+                border-radius: 5px;
+                background: #0a0908;
+                border-width: 1px;
+                border-color: bt.has-hover ? T.accent : #ffffff18;
+                Text { y: 3px; text: root.bpm; color: T.text; font-family: T.mono; font-size: 15px; font-weight: 700; }
+                Small { y: 21px; text: "BPM"; font-size: 9px; }
+            }
+            bt := TouchArea {
+                property <int> from;
+                property <length> at;
+                mouse-cursor: ns-resize;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        self.from = root.bpm;
+                        self.at = self.mouse-y;
+                    }
+                }
+                moved => { if self.pressed { root.bpm-changed(clamp(self.from - round((self.mouse-y - self.at) / 2px), 40, 240)); } }
+                scroll-event(e) => {
+                    if e.delta-y == 0 { return reject; }
+                    root.bpm-changed(clamp(root.bpm + (e.delta-y > 0 ? 1 : -1), 40, 240));
+                    accept
+                }
+            }
+            if bt.has-hover && !bt.pressed: Tip { text: "Drag or scroll"; x: 0px; y: -26px; }
+        }
+        Cell { BarKey { text: "TAP"; clicked => { root.tap(); } } }
+        Rule { }
+        Level { width: root.fader; name: "Output"; value: root.out-gain; minimum: -30; maximum: 18; level: root.out-level; clipped: root.out-clip; changed-to(v) => { root.gain("out", v); } let-go => { root.gain-done(); } }
+    }
+}

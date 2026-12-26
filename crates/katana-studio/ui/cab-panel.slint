@@ -1,0 +1,286 @@
+// The two panels beside the microphones: the settings of one of them (or of the room) at a time,
+// and the mixer, a row per channel. Flat, so that the speaker is what catches the eye.
+import { T } from "theme.slint";
+import { Btn, Icon, Icons } from "widgets.slint";
+import { Slider } from "page-studio.slint";
+import { CabUi, DualUi, DeskPeaks, RackControl, StripUi } from "types.slint";
+
+component Label inherits Text {
+    color: T.text-3;
+    font-size: 11.5px;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
+/// A choice with its name above, arrows at both ends. Without arrows it opens a list.
+component Choice inherits VerticalLayout {
+    in property <string> label;
+    in property <string> name;
+    in property <bool> missing;
+    in property <bool> list;
+    callback step(int);
+    callback open;
+    spacing: 4px;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    Label { text: root.label; height: 14px; }
+    Rectangle {
+        height: 30px;
+        border-radius: T.r-sm;
+        background: root.list && lt.has-hover ? #ffffff1c : #ffffff0e;
+        Text {
+            x: root.list ? 12px : 28px;
+            width: parent.width - (root.list ? 40px : 56px);
+            text: root.name;
+            color: root.missing ? T.led-red : T.text;
+            font-size: 13px;
+            font-weight: 600;
+            horizontal-alignment: root.list ? left : center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.list: Icon { x: parent.width - 26px; d: Icons.chevron-right; size: 14px; tint: T.text-2; }
+        lt := TouchArea { enabled: root.list; mouse-cursor: root.list ? pointer : default; clicked => { root.open(); } }
+        for d in root.list ? [] : [-1, 1]: Rectangle {
+            x: d < 0 ? 0px : parent.width - 28px;
+            width: 28px;
+            border-radius: T.r-sm;
+            background: st.has-hover ? #ffffff1c : transparent;
+            Icon { d: d < 0 ? Icons.chevron-left : Icons.chevron-right; size: 14px; tint: st.has-hover ? T.accent : T.text-2; }
+            st := TouchArea { mouse-cursor: pointer; clicked => { root.step(d); } }
+        }
+    }
+}
+
+/// A value on a line: name, number, fader.
+component Amount inherits VerticalLayout {
+    in property <string> label;
+    in property <RackControl> ctl;
+    in property <string> display: ctl.value + (ctl.unit == "°" || ctl.unit == "" ? "" : " ") + ctl.unit;
+    in property <int> home;
+    in property <color> tint;
+    callback changed(int);
+    horizontal-stretch: 1;
+    min-width: 0px;
+    Rectangle {
+        height: 16px;
+        Label { x: 0; text: root.label; }
+        Text { x: parent.width - self.width; text: root.display; color: T.text; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
+    }
+    Rectangle {
+        height: 22px;
+        Slider { x: -6px; width: parent.width + 12px; tint: root.tint; value: root.ctl.value; minimum: root.ctl.minimum; maximum: root.ctl.maximum; home: root.home; changed-to(v) => { root.changed(round(v)); } }
+    }
+}
+
+export component MicPanel inherits Rectangle {
+    in property <CabUi> c;
+    in property <DualUi> dual;
+    /// the cabinet of amp B
+    in property <bool> b;
+    in property <int> cones: 4;
+    in property <bool> locked;
+    /// 0 and 1 the microphones, 2 the room, 3 what both microphones share
+    in-out property <int> picked;
+    callback edit(string, int);
+    callback dual-edit(string, int);
+    callback browse;
+    out property <int> at: !c.on && (picked == 1 || picked == 3) ? 0 : picked;
+    property <color> hue: at == 0 ? T.accent : at == 1 ? T.fx(1) : at == 2 ? T.led-green : T.text-2;
+    property <string> of: at == 1 ? "b-" : "a-";
+    height: 158px;
+    border-radius: 10px;
+    background: #191716;
+    HorizontalLayout {
+        x: 8px;
+        y: 8px;
+        height: 30px;
+        spacing: 4px;
+        for tab in [
+            { n: 0, name: "Microphone 1", hue: T.accent },
+            { n: 1, name: root.c.on ? "Microphone 2" : "+ Microphone 2", hue: T.fx(1) },
+            { n: 2, name: "Room", hue: T.led-green },
+            { n: 3, name: "Both mics", hue: T.text-2 },
+        ]: Rectangle {
+            property <bool> now: tab.n == root.at;
+            visible: tab.n != 3 || root.c.on;
+            width: tn.preferred-width + (tab.n < 3 && !(tab.n == 1 && !root.c.on) ? 38px : 24px);
+            border-radius: T.r-sm;
+            background: now ? #ffffff1a : ta.has-hover ? #ffffff0e : transparent;
+            if tab.n < 3 && !(tab.n == 1 && !root.c.on): Rectangle { x: 12px; width: 8px; height: 8px; border-radius: 4px; background: tab.hue; }
+            tn := Text { x: parent.width - self.width - 12px; text: tab.name; color: parent.now ? T.text : T.text-2; font-size: 13px; font-weight: 600; }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if tab.n == 1 && !root.c.on {
+                        if !root.locked { root.edit("add", 0); }
+                    }
+                    root.picked = tab.n;
+                }
+            }
+        }
+    }
+    if root.at == 1: Btn { x: parent.width - self.width - 8px; y: 8px; height: 30px; compact: true; ghost: true; icon: Icons.trash; text: "Remove"; clicked => { root.edit("remove", 0); } }
+    Rectangle {
+        x: 16px;
+        y: 48px;
+        width: parent.width - 32px;
+        height: 96px;
+        if root.at < 2: VerticalLayout {
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 12px;
+                Choice { label: "Microphone"; name: root.at == 0 ? root.c.a-mic : root.c.b-mic; step(d) => { root.edit(root.of + "mic-step", d); } }
+                if root.at == 0 && !root.b: Choice { label: "Cabinet"; list: true; name: root.c.a-name == "" ? "Built-in" : root.c.a-name; open => { root.browse(); } }
+                if root.at == 0 && root.b: Choice { label: "Cabinet"; name: root.dual.ir; missing: root.dual.ir-missing; step(d) => { root.dual-edit("ir", d); } }
+                if root.at == 1: Choice { label: "Cabinet"; name: root.c.name == "" ? "Same as microphone 1" : root.c.name; missing: root.c.missing; step(d) => { root.edit("step", d); } }
+                Choice { label: "Speaker model"; name: root.at == 0 ? root.c.a-speaker : root.c.b-speaker; step(d) => { root.edit(root.of + "speaker-step", d); } }
+                if root.cones > 1: VerticalLayout {
+                    spacing: 4px;
+                    horizontal-stretch: 0;
+                    Label { text: "In front of"; height: 14px; }
+                    HorizontalLayout {
+                        height: 30px;
+                        spacing: 3px;
+                        for i in root.cones: Rectangle {
+                            // the speakers of microphone 2 count from the right, like the picture has it
+                            property <int> cone: root.at == 0 ? i : mod(i, 2) == 0 ? i + 1 : i - 1;
+                            property <bool> now: cone == (root.at == 0 ? root.c.a-cone : root.c.b-cone);
+                            width: 26px;
+                            border-radius: T.r-sm;
+                            background: now ? root.hue : ck.has-hover ? #ffffff24 : #ffffff0e;
+                            Text { text: i + 1; color: parent.now ? T.accent-ink : T.text-2; font-size: 12.5px; font-weight: 700; }
+                            ck := TouchArea { mouse-cursor: pointer; clicked => { root.edit(root.of + "cone", parent.cone); } }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 20px;
+                Amount { label: "From the centre"; tint: root.hue; home: 30; ctl: root.at == 0 ? root.c.a-pos : root.c.b-pos; changed(v) => { root.edit(root.of + "pos", v); } }
+                Amount { label: "Distance"; tint: root.hue; home: 5; ctl: root.at == 0 ? root.c.a-dist : root.c.b-dist; changed(v) => { root.edit(root.of + "dist", v); } }
+                Amount { label: "Angle"; tint: root.hue; ctl: root.at == 0 ? root.c.a-angle : root.c.b-angle; changed(v) => { root.edit(root.of + "angle", v); } }
+            }
+        }
+        if root.at == 2: VerticalLayout {
+            spacing: 10px;
+            HorizontalLayout {
+                Choice { label: "Room"; name: root.c.room-kind; step(d) => { root.edit("room-step", d); } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                spacing: 20px;
+                Amount { label: "Size"; tint: root.hue; home: 40; ctl: root.c.room-size; changed(v) => { root.edit("room-size", v); } }
+                Amount { label: "Width"; tint: root.hue; home: 100; ctl: root.c.s3.pan; display: root.c.s3.pan-text; changed(v) => { root.edit("room-width", v); } }
+            }
+        }
+        if root.at == 3: VerticalLayout {
+            spacing: 10px;
+            Label { text: "Lines up the two microphones, and trims the bottom and top of their mix."; height: 48px; font-weight: 400; }
+            HorizontalLayout {
+                spacing: 20px;
+                Amount { label: "Delay of microphone 2"; tint: root.hue; ctl: root.c.delay; display: root.c.delay-text; changed(v) => { root.edit("delay", v); } }
+                Amount { label: "Low cut"; tint: root.hue; home: root.c.hp.minimum; ctl: root.c.hp; changed(v) => { root.edit("hp", v); } }
+                Amount { label: "High cut"; tint: root.hue; home: root.c.lp.maximum; ctl: root.c.lp; changed(v) => { root.edit("lp", v); } }
+            }
+        }
+    }
+}
+
+/// Channel of the mixer: name and level, mute, solo and polarity, fader over its meter, balance.
+component MixRow inherits Rectangle {
+    in property <string> name;
+    in property <StripUi> s;
+    /// its number in the ops, from 1
+    in property <int> n;
+    in property <color> hue;
+    in property <float> left;
+    in property <float> right;
+    callback edit(string, int);
+    vertical-stretch: 1;
+    property <bool> dead: s.mute || !s.there;
+    Rectangle { y: 0; height: 1px; background: #ffffff10; }
+    Rectangle { x: 0; width: 3px; height: 26px; border-radius: 1.5px; background: root.dead ? #ffffff20 : root.hue; }
+    Text { x: 12px; y: parent.height / 2 - 18px; text: root.name; color: root.dead ? T.text-3 : T.text; font-size: 13.5px; font-weight: 700; }
+    if root.s.there: Text { x: 12px; y: parent.height / 2 + 2px; text: root.s.level-text; color: T.text-2; font-size: 12px; }
+    if !root.s.there: Btn { x: 72px; width: 200px; compact: true; icon: Icons.plus; text: "Add a second microphone"; clicked => { root.edit("add", 0); } }
+    if root.s.there: Rectangle {
+        HorizontalLayout {
+            x: 72px;
+            y: (parent.height - self.height) / 2;
+            width: 82px;
+            height: 24px;
+            spacing: 3px;
+            for k[i] in ["M", "S", "Ø"]: Rectangle {
+                property <bool> lit: i == 0 ? root.s.mute : i == 1 ? root.s.solo : root.s.invert;
+                horizontal-stretch: 1;
+                border-radius: 5px;
+                background: lit ? (i == 0 ? T.led-red : i == 1 ? T.led-green : T.led-yellow) : ka.has-hover ? #ffffff24 : #ffffff0e;
+                Text { text: k; color: parent.lit ? T.accent-ink : T.text-2; font-size: 12px; font-weight: 700; }
+                ka := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { if i == 1 { root.edit("solo", root.n); } else { root.edit("s" + root.n + (i == 0 ? "-mute" : "-invert"), 0); } }
+                }
+            }
+        }
+        Slider {
+            x: 162px;
+            y: parent.height / 2 - 16px;
+            width: parent.width - 162px - 84px;
+            tint: root.dead ? #6a655f : #d8d2c8;
+            value: root.s.level;
+            minimum: -60;
+            maximum: 12;
+            home: 0;
+            changed-to(v) => { root.edit("s" + root.n + "-level", round(v)); }
+        }
+        for side in 2: Rectangle {
+            property <float> t: clamp(side == 0 ? root.left : root.right, 0, 1);
+            // -60 dB to 0 dB, under the same marks of the fader
+            x: 168px;
+            y: parent.height / 2 + 9px + side * 5px;
+            width: (parent.width - 168px - 90px) * 60 / 72;
+            height: 3px;
+            border-radius: 1.5px;
+            background: #00000080;
+            clip: true;
+            Rectangle { x: 0; width: parent.width * parent.t; background: parent.t >= 0.99 ? T.led-red : parent.t > 0.85 ? T.led-yellow : T.led-green; }
+        }
+        Slider {
+            x: parent.width - 76px;
+            y: parent.height / 2 - 16px;
+            width: 76px;
+            tint: root.dead ? #6a655f : #d8d2c8;
+            value: root.s.pan.value;
+            minimum: root.s.pan.minimum;
+            maximum: root.s.pan.maximum;
+            home: root.n == 3 ? 100 : 0;
+            changed-to(v) => { root.edit(root.n == 3 ? "room-width" : "s" + root.n + "-pan", round(v)); }
+        }
+        Text { x: parent.width - 76px; y: parent.height / 2 + 5px; width: 76px; text: root.n == 3 ? "Width " + root.s.pan-text : root.s.pan-text; color: T.text-2; font-size: 11.5px; horizontal-alignment: center; }
+    }
+}
+
+export component MixPanel inherits Rectangle {
+    in property <CabUi> c;
+    in property <DeskPeaks> peaks;
+    callback edit(string, int);
+    border-radius: 10px;
+    background: #191716;
+    Text { x: 16px; y: 13px; text: "Mixer"; color: T.text; font-size: 15px; font-weight: 700; }
+    Label { x: 184px; y: 17px; text: "Volume"; }
+    Label { x: parent.width - 16px - 76px; y: 17px; width: 76px; text: "Pan"; horizontal-alignment: center; }
+    // back to the plain blend of the two microphones
+    if root.c.desk: Btn { x: 72px; y: 9px; height: 26px; compact: true; ghost: true; text: "Reset"; clicked => { root.edit("desk-reset", 0); } }
+    VerticalLayout {
+        x: 16px;
+        y: 44px;
+        width: parent.width - 32px;
+        height: parent.height - 50px;
+        MixRow { name: "Mic 1"; s: root.c.s1; n: 1; hue: T.accent; left: root.peaks.mic1; right: root.peaks.mic1; edit(op, v) => { root.edit(op, v); } }
+        MixRow { name: "Mic 2"; s: root.c.s2; n: 2; hue: T.fx(1); left: root.peaks.mic2; right: root.peaks.mic2; edit(op, v) => { root.edit(op, v); } }
+        MixRow { name: "Room"; s: root.c.s3; n: 3; hue: T.led-green; left: root.peaks.room-l; right: root.peaks.room-r; edit(op, v) => { root.edit(op, v); } }
+        MixRow { name: "DI"; s: root.c.s5; n: 5; hue: T.cyan; left: root.peaks.di; right: root.peaks.di; edit(op, v) => { root.edit(op, v); } }
+        MixRow { name: "All"; s: root.c.s4; n: 4; hue: T.text; left: root.peaks.bus-l; right: root.peaks.bus-r; edit(op, v) => { root.edit(op, v); } }
+    }
+}

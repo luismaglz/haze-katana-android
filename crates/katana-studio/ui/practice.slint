@@ -30,6 +30,9 @@ export component PracticeDrawer inherits Rectangle {
     /// hardware mode: switch to the PC engine so the practice tools can run
     callback engine-request();
 
+    /// side margins, for a page without its own
+    in property <length> inset;
+
     property <length> bar-h: 34px;
     // fixed band in the stage column: layouts honour min/max, not a bare height
     // nothing to report while the engine is off: no bar at all (the Practice page explains it)
@@ -44,6 +47,8 @@ export component PracticeDrawer inherits Rectangle {
         y: 0;
         height: bar-h;
         HorizontalLayout {
+            padding-left: root.inset;
+            padding-right: root.inset;
             padding-top: 4px;
             padding-bottom: 2px;
             spacing: 12px;

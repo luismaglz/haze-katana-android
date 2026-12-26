@@ -1,0 +1,358 @@
+// Hardware of the Practice page, in the style of the Haze pedals: black boxes with brushed decks and
+// smoked panes, rubber keys lit from inside, faders with real caps, the switch of the looper. The
+// pictures come from `Photo` (src/photo.rs); states, names and values are drawn over them. Nothing
+// here animates: a picture changes when its state does.
+import { T } from "theme.slint";
+import { RackControl } from "types.slint";
+import { Photo, Part } from "photo.slint";
+import { Knob } from "gear-face.slint";
+import { Tip } from "widgets.slint";
+
+export global Ink {
+    /// print on decks and panes
+    out property <color> cream: #f2e6d2;
+    out property <color> soft: #f2e6d2b0;
+    out property <color> faint: #f2e6d278;
+    /// print on a lit key
+    out property <color> dark: #1c1209;
+}
+
+component Side inherits Image {
+    in property <int> side;
+    in property <length> w;
+    in property <length> h;
+    source: Photo.unit(root.side, root.w, root.h, 1px / 1phx);
+}
+
+/// Black box on the boards, 84 px high at least. Its children fill it. Only the sides are pictures:
+/// the rest is behind the openings, but for the bars between them, which have the colour of the coat.
+export component Unit inherits Rectangle {
+    // whole pixels, or the sides would not meet
+    property <length> w: floor(self.width / 1px) * 1px;
+    property <length> h: floor(self.height / 1px) * 1px;
+    Rectangle { x: 14px; y: 14px; width: root.w - 28px; height: root.h - 28px; background: #2a2927; }
+    Side { side: 0; w: root.w; h: root.h; x: -20px; y: -20px; width: root.w + 40px; height: 60px; }
+    Side { side: 1; w: root.w; h: root.h; x: -20px; y: root.h - 40px; width: root.w + 40px; height: 60px; }
+    Side { side: 2; w: root.w; h: root.h; x: -20px; y: 40px; width: 60px; height: root.h - 80px; }
+    Side { side: 3; w: root.w; h: root.h; x: root.w - 40px; y: 40px; width: 60px; height: root.h - 80px; }
+    @children
+}
+
+/// Opening in a unit: brushed metal, or a pane of smoked glass.
+export component Inset inherits Rectangle {
+    in property <bool> glass;
+    Image {
+        x: -12px;
+        y: -12px;
+        width: parent.width + 24px;
+        height: parent.height + 24px;
+        source: Photo.inset(root.glass, root.width, root.height, 1px / 1phx);
+    }
+    @children
+}
+
+/// Printed caption.
+export component Print inherits Text {
+    color: Ink.cream;
+    font-family: T.display;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    vertical-alignment: center;
+}
+
+/// Key of the keyboard that does the same.
+export component KeyCap inherits Rectangle {
+    in property <string> text;
+    width: t.preferred-width + 14px;
+    height: 20px;
+    border-radius: T.r-sm;
+    background: #ffffff10;
+    border-width: 1px;
+    border-color: #ffffff28;
+    t := Text { text: root.text; color: Ink.soft; font-family: T.mono; font-size: 11px; }
+}
+
+/// Rubber key, lit from inside while it is on.
+export component PadKey inherits Rectangle {
+    in property <string> text;
+    in property <color> hue: T.accent;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    /// glows a little while it is off: the key to press next
+    in property <bool> inviting;
+    in property <length> font-size: 13px;
+    in property <string> tip;
+    callback clicked;
+    /// the pointer went away
+    callback left;
+    changed over => { if !over { root.left(); } }
+    property <bool> over: ta.has-hover;
+    property <bool> bright: root.active || (ta.pressed && root.enabled);
+    min-width: 0px;
+    min-height: 0px;
+    Image {
+        x: -10px;
+        y: -10px;
+        width: parent.width + 20px;
+        height: parent.height + 20px;
+        source: Photo.pad(root.hue, root.active ? 1 : !root.enabled ? 0 : ta.pressed ? 0.8 : ta.has-hover ? 0.34 : root.inviting ? 0.24 : 0,
+            root.width, root.height, 1px / 1phx);
+    }
+    Text {
+        x: 4px;
+        y: (parent.height - self.height) / 2 + (ta.pressed ? 1px : 0px);
+        width: parent.width - 8px;
+        text: root.text;
+        color: root.bright ? Ink.dark : !root.enabled ? Ink.cream.with-alpha(0.34) : Ink.cream;
+        font-family: T.display;
+        font-size: root.font-size;
+        font-weight: 700;
+        letter-spacing: root.font-size < 12px ? 0px : 0.4px;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    if ta.has-hover && root.tip != "": Tip {
+        x: parent.width - self.width;
+        y: parent.height + 8px;
+        text: root.tip;
+    }
+}
+
+/// Key that cannot be undone, so it asks: the first press arms it, leaving it disarms.
+export component EraseKey inherits PadKey {
+    in property <string> label;
+    callback confirmed();
+    property <bool> sure;
+    text: sure ? "Erase?" : label;
+    hue: T.led-red;
+    active: sure;
+    clicked => {
+        if self.sure { self.sure = false; self.confirmed(); } else { self.sure = true; }
+    }
+    left => { self.sure = false; }
+}
+
+/// Slide switch with its name above.
+export component Slide inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback toggled;
+    height: root.label == "" ? 36px : 54px;
+    min-width: 64px;
+    if root.label != "": Print {
+        y: 0;
+        width: parent.width;
+        text: root.label;
+        letter-spacing: 0.5px;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    Part {
+        x: (parent.width - 64px) / 2;
+        y: parent.height - 36px;
+        width: 64px;
+        height: 36px;
+        name: root.on ? "slide-on" : "slide-off";
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggled(); } }
+    if ta.has-hover: Rectangle { x: (parent.width - 60px) / 2; y: parent.height - 34px; width: 60px; height: 32px; border-radius: 7px; border-width: 1px; border-color: T.accent; }
+}
+
+/// Knob with its scale.
+export component Dial inherits Knob {
+    in property <string> name;
+    in property <int> at;
+    in property <int> from;
+    in property <int> to: 100;
+    ctl: { label: root.name, unit: "", value: root.at, minimum: root.from, maximum: root.to };
+    ink: Ink.cream;
+}
+
+/// Row or column of lamps; `level` 0..1 of them lit.
+export component Meter inherits Rectangle {
+    in property <float> level;
+    in property <bool> upright;
+    in property <int> count: 20;
+    property <length> pitch: (upright ? self.height : self.width) / count;
+    for i in root.count: Rectangle {
+        x: root.upright ? 0px : i * root.pitch;
+        y: root.upright ? root.height - (i + 1) * root.pitch + 1px : 0px;
+        width: root.upright ? root.width : max(1px, root.pitch - 2px);
+        height: root.upright ? max(1px, root.pitch - 2px) : root.height;
+        border-radius: 1px;
+        property <float> v: (i + 0.5) / root.count;
+        property <color> c: v > 0.95 ? T.led-red : v > 0.8 ? T.led-yellow : T.led-green;
+        background: v < root.level ? c : #ffffff14;
+    }
+}
+
+/// Fader across: slot, scale and cap. 0..1.
+export component FaderH inherits Rectangle {
+    in property <float> value;
+    in property <float> home: 0.71;
+    in property <bool> muted;
+    in property <bool> enabled: true;
+    /// the light starts in the middle
+    in property <bool> centred;
+    callback moved(float);
+    callback reset;
+    height: 44px;
+    opacity: enabled ? 1 : 0.4;
+    property <length> travel: self.width - 30px;
+    property <float> v: clamp(value, 0, 1);
+    pure function at(x: length) -> float { return clamp((x - 15px) / root.travel, 0, 1); }
+    Rectangle {
+        x: 11px;
+        width: parent.width - 22px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: #050403;
+        border-width: 1px;
+        border-color: #ffffff1c;
+        Rectangle {
+            x: 2px + (root.centred ? (parent.width - 4px) * min(0.5, root.v) : 0px);
+            width: max(0px, (parent.width - 4px) * abs(root.v - (root.centred ? 0.5 : 0)));
+            height: 3px;
+            border-radius: 1.5px;
+            background: root.muted ? Ink.faint : T.accent;
+        }
+    }
+    // unity
+    Rectangle { x: 15px + root.travel * root.home; y: 3px; width: 1px; height: 8px; background: Ink.soft; }
+    Part {
+        x: round((root.travel * root.v - 5px) / 1px) * 1px;
+        y: (parent.height - 52px) / 2;
+        width: 40px;
+        height: 52px;
+        name: "fader-h";
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? ew-resize : default;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.moved(root.at(self.mouse-x)); }
+        }
+        moved => { if self.pressed { root.moved(root.at(self.mouse-x)); } }
+        double-clicked => { root.reset(); }
+        scroll-event(e) => {
+            root.moved(clamp(root.value + (e.delta-y > 0 ? 0.02 : -0.02), 0, 1));
+            accept
+        }
+    }
+}
+
+/// Fader upright, with its scale.
+export component FaderV inherits Rectangle {
+    in property <float> value;
+    in property <float> home: 0.71;
+    in property <bool> muted;
+    in property <color> hue: T.accent;
+    callback moved(float);
+    callback reset;
+    width: 64px;
+    property <length> travel: self.height - 76px;
+    property <float> v: clamp(value, 0, 1);
+    pure function at(y: length) -> float { return clamp(1 - (y - 38px) / root.travel, 0, 1); }
+    for i in 11: Rectangle {
+        property <bool> long: mod(i, 5) == 0;
+        x: long ? 4px : 10px;
+        y: 38px + root.travel * i / 10;
+        width: root.width - 2 * self.x;
+        height: 1px;
+        background: long ? Ink.faint : #f2e6d238;
+    }
+    // unity
+    Rectangle { y: 37px + root.travel * (1 - root.home); height: 2px; width: parent.width; background: root.hue.with-alpha(0.8); }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 32px;
+        width: 9px;
+        height: root.travel + 12px;
+        border-radius: 4.5px;
+        background: #050403;
+        border-width: 1px;
+        border-color: #ffffff1c;
+        Rectangle {
+            y: parent.height - self.height - 2px;
+            width: 3px;
+            height: max(0px, (parent.height - 4px) * root.v);
+            border-radius: 1.5px;
+            background: root.muted ? Ink.faint : root.hue;
+        }
+    }
+    Part {
+        x: 0;
+        y: round((root.travel * (1 - root.v) - 10px) / 1px) * 1px;
+        width: 64px;
+        height: 96px;
+        name: "fader";
+    }
+    ta := TouchArea {
+        mouse-cursor: ns-resize;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.moved(root.at(self.mouse-y)); }
+        }
+        moved => { if self.pressed { root.moved(root.at(self.mouse-y)); } }
+        double-clicked => { root.reset(); }
+        scroll-event(e) => {
+            root.moved(clamp(root.value + (e.delta-y > 0 ? 0.02 : -0.02), 0, 1));
+            accept
+        }
+    }
+}
+
+/// The switch of the looper. The groove around it is a ring of light: it shows the state by its
+/// colour and the place in the loop by its length.
+export component Stomp inherits Rectangle {
+    in property <bool> down;
+    in property <bool> lit;
+    in property <color> hue;
+    in property <float> progress;
+    property <length> size: round(min(self.width, self.height) / 1px) * 1px;
+    face := Rectangle {
+        x: round((parent.width - self.width) / 2px) * 1px;
+        y: round((parent.height - self.height) / 2px) * 1px;
+        width: root.size;
+        height: root.size;
+        Part {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            name: root.down ? "stomp-down" : "stomp-up";
+        }
+        // middle of the groove and its width in the picture (practice.py)
+        property <length> r: root.size * 0.377;
+        if root.lit: Rectangle {
+            width: 2 * (face.r + root.size * 0.026);
+            height: self.width;
+            border-radius: self.width / 2;
+            border-width: root.size * 0.052;
+            border-color: root.hue.with-alpha(0.22);
+        }
+        if root.lit && root.progress > 0.002: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            property <float> p: min(root.progress, 0.9995);
+            stroke: root.hue;
+            stroke-width: root.size * 0.03;
+            MoveTo { x: 50; y: 12.3; }
+            ArcTo {
+                x: 50 + 37.7 * sin(p * 360deg);
+                y: 50 - 37.7 * cos(p * 360deg);
+                radius-x: 37.7;
+                radius-y: 37.7;
+                sweep: true;
+                large-arc: p > 0.5;
+            }
+        }
+    }
+}

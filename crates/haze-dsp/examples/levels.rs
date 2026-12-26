@@ -40,13 +40,9 @@ fn base(voicing: f32, gain: f32, master: f32) -> Arc<Params> {
     p.set(P::AmpMaster, master);
     p.set(
         P::CabIr,
-        match voicing as i32 {
-            0 => 0.0,
-            1 | 2 => 1.0,
-            _ => 2.0,
-        },
+        haze_dsp::conv::CAB_SLOTS[haze_dsp::conv::cab_of(voicing as i32)] as f32,
     );
-    p.set(P::AmpSag, if voicing >= 3.0 { 0.45 } else { 0.25 });
+    p.set(P::AmpSag, haze_dsp::blocks::sag_of(voicing as i32));
     p.set(P::Limiter, 0.0);
     p
 }
@@ -77,7 +73,35 @@ fn fx_row(name: &str, p: Arc<Params>, set: impl Fn(&Params)) {
     );
 }
 
+/// The output trim every amp needs to be as loud as the first eight, as "name": dB.
+fn trims() {
+    use haze_dsp::amps::AMPS;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let all = std::sync::Mutex::new(vec![0.0f32; AMPS.len()]);
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get() / 2) {
+            s.spawn(|| loop {
+                let v = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(a) = AMPS.get(v) else { break };
+                let (g, m) = a.starter();
+                let (l, _) = loud(&render(&base(v as f32, g, m)));
+                all.lock().unwrap()[v] = l;
+            });
+        }
+    });
+    let all = all.into_inner().unwrap();
+    let want = all[..8].iter().sum::<f32>() / 8.0;
+    eprintln!("the first eight: {:.1?}, mean {want:.1} LUFS", &all[..8]);
+    let rows: Vec<String> = (AMPS.iter().zip(&all).skip(8))
+        .map(|(a, l)| format!("  \"{}\": {:.2}", a.name, want - l))
+        .collect();
+    println!("{{\n{}\n}}", rows.join(",\n"));
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "trims") {
+        return trims();
+    }
     if std::env::args().any(|a| a == "drive") {
         let riff = haze_dsp::di::builtin_riff(FS);
         let st = |x: &[f32]| -> Vec<f32> { x.iter().flat_map(|v| [*v, *v]).collect() };
@@ -129,7 +153,7 @@ fn main() {
     let (l, pk) = loud(&st);
     println!("== DI riff itself: {l:+6.1} LUFS  peak {pk:+5.1}");
     let names = [
-        "Acoustic", "Clean", "Pushed", "Crunch", "Lead", "Brown", "Metal",
+        "Acoustic", "Clean", "Pushed", "Crunch", "Lead", "Brown", "Metal", "Bass",
     ];
     println!(
         "== voicings at template-like knobs (gain, master) — limiter off, out -18 dB (default)"
@@ -142,6 +166,7 @@ fn main() {
         (0.75, 0.50),
         (0.80, 0.50),
         (0.85, 0.50),
+        (0.40, 0.55),
     ];
     for (v, (g, m)) in typical.iter().enumerate() {
         let (l, pk) = loud(&render(&base(v as f32, *g, *m)));
