@@ -73,6 +73,7 @@ Gitara → Gate → Split ─┤                          ├─ Mixer → Delay
 ### 4. Brzmienia fabryczne i beta · 2–4 tygodnie
 
 - Wybrać sześć charakterów od czystego po nowoczesny high gain. Dla każdego sprawdzić reakcję na siłę uderzenia i ściszenie gitary. Poprawiać modele na podstawie odsłuchów tych samych DI przy wyrównanej głośności.
+  - Strojenie pomiarowe zrobione: `cargo run --release -p haze-dsp --example voicing [folder]` drukuje raport i zapisuje próbki WAV. Zostaje ocena ze słuchu.
 - Przygotować 20 gotowych presetów z opisem zastosowania, w tym proste zestawy na słabszy komputer. Dodać filtrowanie po stylu, poziomie przesterowania i wymaganych zasobach.
 - Przetestować instalację na czystym systemie, przenoszenie zestawu i brakujące pliki. Dołączyć tylko zasoby z prawem do redystrybucji. Zachować informacje o autorze i licencji.
 
@@ -123,7 +124,27 @@ Po trzecim zadaniu zaktualizować wycenę. Odłożyć rozbudowane modele 3D, skl
 - [x] Etap 2, mikser IR: PC FX → Cab mix. Drugi IR z biblioteki, poziom A i B, polaryzacja i opóźnienie B (0–5 ms), filtry dolno- i górnoprzepustowe, solo A/B. Oba IR są miksowane w jeden poza wątkiem audio. Pole `studio.cab` w presecie.
 - [ ] Panorama IR (wymaga stereo za kolumną, razem z etapem 3), mikrofony i udział pomieszczenia.
 - [x] Etap 3, pierwsza wersja: PC FX → Dual amp. Split za efektami Pre, druga gałąź z drive, wzmacniaczem (modelowany, NAM albo czysty DI) i kolumną. Mikser stereo z poziomem, panoramą, mute, solo, miernikami, odwróceniem i opóźnieniem B, przed delayem i pogłosem presetu. Pole `studio.dual`. Latencja resamplingu NAM jest wyrównywana, przesunięcie fazy filtrów modelowanego wzmacniacza względem NAM nie.
-- [ ] Osobne efekty na gałęziach (dziś compressor, EQ, modulacja i jednostki presetu za wzmacniaczem działają tylko na A).
-- [ ] Parametry wzmacniacza i kolumny w dokumencie.
+- [x] Play, krok 1: w trybie PC pod pedałami jest pas toru PC (bloki Pre, wzmacniacz i kolumna A/B, bloki Post). Kliknięcie kafla otwiera edytor, kropka wyłącza blok racka.
+- [x] Play, krok 2: kafle pasa rysowane jako sprzęt, przeciąganie efektów (także przez wzmacniacz). Rack, Dual amp i Cab mix mają gałki i widoki urządzeń. „+” otwiera szufladę sprzętu (efekty, Amp B, drugi IR).
+- [x] Play, krok 3: w trybie PC jest jeden łańcuch w kolejności silnika (pedały, blok Pre, wzmacniacz i kolumna A/B, delaye, pogłos, bloki Post) i jedna duża scena z wybranym urządzeniem. Rack, Cab mix i Dual amp otwierają się na scenie po kliknięciu slotu, zakładka PC FX zniknęła, a globalne efekty są pod przyciskiem Global FX. Panel Gear po prawej wybiera efekty, Amp A/B oraz IR kolumny A, drugiego mikrofonu i kolumny B. PEDAL FX i FX LOOP stoją osobno jako „Amp only”, bo silnik PC ich nie gra. Wzmianki o „PC FX → …” w punktach wyżej dotyczą poprzedniego układu.
+- [x] Play, krok 4: dowolna kolejność w torze PC. Każdy efekt, który gra silnik PC (bloki presetu i racka), można przeciągnąć w dowolne miejsce, także między wzmacniacz i kolumnę albo na jedną gałąź Dual amp. Sprzęt z panelu Gear upuszcza się w przerwę (dodanie) albo na blok (zamiana), a przeciągnięcie poza tor zdejmuje blok. Wzmacniacze i kolumny mają stałe miejsca. Do kolumny tor jest mono, za nią stereo. Kolejność zapisuje się w dokumencie Studio presetu i nie trafia do MIDI ani TSL. Bez własnej kolejności wynik silnika jest bitowo taki sam jak wcześniej. Rack mieści osiem efektów, a cofanie obejmuje patch, kolejność, rack, Cab mix i drugi wzmacniacz. Każdy model ma własny wygląd obudowy (src/gear_look.rs).
+- [x] Gear: wyszukiwanie, ulubione, odsłuch ♪ przed dodaniem, pięć startowych zestawów PC.
+- [x] Mikrofony (pozycja i odległość A/B) i pomieszczenie. Model przybliżony, nie pomiary. Kolumna wzmacniacza B ma własne dwa mikrofony, pomieszczenie tylko A.
+- [x] Wtyczka CLAP i VST3 (`crates/haze-plugin`) z globalnymi NAM/IR i PC FX. Niesprawdzona w DAW ani walidatorem, VST3 bez GUI.
+- [x] Nagrywanie 4 śladów z DI, re-amp i eksport; ostrzeżenie przy zamknięciu z niewyeksportowanymi ujęciami. MIDI learn.
+- [x] Ruchomy Amp A i kolumna, drugie kopie bloków presetu (do 4), splity na dwa tory (do trzech, bez zagnieżdżeń), ruchomy Amp B i kolumna B, wszystkie efekty także na gałęzi B.
+- [x] Wygląd sceny PC: wzmacniacze z widoczną górą obudowy i osobnym wykończeniem dla każdego brzmienia, combo w całości na podłodze, efekty racka w obudowie kostki stoją na scenie jako kostki, a jednostki rack pojedynczo. Obrazy powstają w `crates/katana-art/blender`.
+- [x] Play, krok 5: mapa sygnału pod sceną zamiast paska nad nią. Kable w kolorze gałęzi z zaokrąglonymi narożnikami, wyciszona gałąź ciemnieje, znaczniki A i B przy rozgałęzieniu wyciszają wzmacniacz, przyciski po lewej wybierają jeden albo dwa wzmacniacze i dodają split. Menu bloku otwiera się w górę.
+- [x] Tryb Amp w tym samym układzie: wspólny pasek presetu, edytowany blok na całą szerokość, tor KATANY na dole nad kanałami.
+- [ ] Odsłuch i próby na sprzęcie wszystkiego powyżej.
+- [x] Osobne efekty na gałęziach. Compressor, EQ, modulacja i jednostki presetu zaczynają na A i można je przeciągnąć na B.
+- [x] Wzmacniacz tylko z silnika PC (Pushed, Modern, Bass) zapisany w dokumencie presetu (`voicing`), z cofaniem. KATANA zachowuje swój typ.
+- [x] Wzmacniacz basowy z własnym układem barwy i kolumną 8x10, preset startowy „Bass Stage”. Model syntetyczny, bez pomiaru i bez zdjęcia kolumny 8x10.
+- [x] Wtyczka: projekt DAW przechowuje globalne NAM/IR (nazwy plików), PC FX i strój, a host ma parametr bypass (CLAP i VST3).
+- [x] Rejestrator: osiem ścieżek, zapis nagrań w `takes/` biblioteki po zatrzymaniu, wczytanie przy otwarciu strony.
+- [ ] Nagranie w toku przepada przy awarii programu (zapis dopiero po zatrzymaniu).
+- [ ] Pozostałe parametry wzmacniacza i kolumny w dokumencie.
+- [ ] Wtyczka: okno, walidatory (clap-validator, pluginval) i próba w prawdziwym DAW.
+- [ ] Zmierzone kolumny, rodzaje mikrofonów i głośników, więcej pomieszczeń.
 
 Testy można powtórzyć poleceniami `cargo test -p haze-dsp --test studio -- --nocapture` oraz `cargo test -p katana-studio uitest::ui_flows`.

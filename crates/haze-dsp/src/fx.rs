@@ -522,6 +522,23 @@ pub struct Verb {
     norm: f32,
     ty: i32,
     key: [f32; 5],
+    chirps: bool,
+}
+
+/// What tells one room from another.
+#[derive(Clone, Copy)]
+pub(crate) struct Tank {
+    /// length of the lines, at most `MAX_SCALE`
+    pub scale: f32,
+    /// damping in the loop, Hz
+    pub damp: f32,
+    /// swing of the lengths, samples at 48 kHz, and its rate, Hz
+    pub swing: f32,
+    pub lfo: f32,
+    /// more diffusion at the input than the density knob asks for
+    pub diff: f32,
+    /// highs run ahead, as on a spring
+    pub chirp: bool,
 }
 
 impl Verb {
@@ -553,6 +570,7 @@ impl Verb {
             norm: 0.0,
             ty: -1,
             key: [f32::NAN; 5],
+            chirps: false,
         }
     }
 
@@ -581,8 +599,6 @@ impl Verb {
             return;
         }
         self.key = key;
-        let fs = self.fs;
-        let k = fs / 48000.0;
         if ty != self.ty {
             self.ty = ty;
             for l in &mut self.lines {
@@ -590,14 +606,37 @@ impl Verb {
             }
             self.damp = [0.0; FDN_N];
         }
-        // (line scale, in-loop damping Hz, length swing in samples at 48 kHz, LFO Hz)
-        let (scale, damp_hz, swing, lfo) = match ty {
+        let (scale, damp, swing, lfo) = match ty {
             0 | 1 => (0.55, 6500.0, 16.0, 0.55),
             2 | 3 => (1.25, 5000.0, 20.0, 0.4),
             4 => (0.85, 9000.0, 16.0, 0.45),
             5 => (0.42, 4200.0, 10.0, 0.5),
             _ => (1.3, 6000.0, 28.0, 0.55),
         };
+        let tank = Tank {
+            scale,
+            damp,
+            swing,
+            lfo,
+            diff: if ty == 4 { 0.05 } else { 0.0 },
+            chirp: ty == 5,
+        };
+        self.set_tank(&tank, rt, density, low_cut, high_cut);
+    }
+
+    /// [`Self::set`] for a room that is not one of the types.
+    pub(crate) fn set_tank(
+        &mut self,
+        tank: &Tank,
+        rt: f32,
+        density: f32,
+        low_cut: f32,
+        high_cut: f32,
+    ) {
+        let fs = self.fs;
+        let k = fs / 48000.0;
+        let scale = tank.scale;
+        self.chirps = tank.chirp;
         let rt = rt.clamp(0.1, 10.0);
         // input diffusers: up to 1.4x longer for a hall, 0.7x for a spring
         let dscale = f32::clamp(scale, 0.7, MAX_SCALE);
@@ -607,14 +646,12 @@ impl Verb {
         for i in 0..FDN_N {
             self.len[i] = FDN_LEN[i] * scale * k;
             self.g[i] = 10f32.powf(-3.0 * self.len[i] / (rt * fs));
-            let w = TAU * lfo * (0.75 + 0.09 * i as f32) / fs;
+            let w = TAU * tank.lfo * (0.75 + 0.09 * i as f32) / fs;
             self.rot[i] = (w.cos(), w.sin());
         }
-        self.depth = swing * k;
-        self.damp_a = (-TAU * damp_hz * DAMP_K / fs).exp();
-        let plate = ty == 4;
-        self.diff_g =
-            (0.35 + 0.35 * density.clamp(0.0, 1.0) + if plate { 0.05 } else { 0.0 }).min(0.75);
+        self.depth = tank.swing * k;
+        self.damp_a = (-TAU * tank.damp * DAMP_K / fs).exp();
+        self.diff_g = (0.35 + 0.35 * density.clamp(0.0, 1.0) + tank.diff).min(0.75);
         for c in &mut self.chirp {
             c.allpass(1700.0, 0.35, fs);
         }
@@ -649,7 +686,7 @@ impl Verb {
         let (xl, xr) = (self.pre_l.tap(d), self.pre_r.tap(d));
         let mut x = (xl + xr) * 0.5;
         let side = (xl - xr) * 0.5;
-        if self.ty == 5 {
+        if self.chirps {
             for c in &mut self.chirp {
                 x = c.tick(x);
             }

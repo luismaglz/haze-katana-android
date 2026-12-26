@@ -8,6 +8,7 @@
 //! - chrome footswitch, LEDs, jewel lamp, jacks
 //!
 //! usage: cargo run -p katana-art --release -- <out-dir>
+//! (`tex <dir>`: panel textures). The gear of PC mode is rendered by blender/render.py.
 
 mod tex;
 

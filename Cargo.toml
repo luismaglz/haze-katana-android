@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/katana-core", "crates/katana-midi", "crates/katana-studio", "crates/katana-art", "crates/haze-dsp"]
+members = ["crates/katana-core", "crates/katana-midi", "crates/katana-studio", "crates/katana-art", "crates/haze-dsp", "crates/haze-plugin", "crates/psr-probe", "crates/psr-core", "crates/haze-keys"]
 
 [workspace.package]
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 license = "MIT"
 
@@ -17,6 +17,11 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# the DAW plugin: a panic must unwind (and be caught at the CLAP boundary), not abort the host
+[profile.plugin]
+inherits = "release"
+panic = "unwind"
 
 [profile.dev.package."*"]
 opt-level = 2

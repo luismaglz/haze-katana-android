@@ -3,34 +3,172 @@
 import { T } from "theme.slint";
 import { Btn, Icon, Icons } from "widgets.slint";
 import { Menu, Pick } from "parts.slint";
+import { ChainMenu } from "signal-chain.slint";
+import { ChainOpt } from "types.slint";
 
-export component RigHeader inherits HorizontalLayout {
-    in property <string> nav-title;
+/// The preset's name as a field: underline says so, Enter or leaving it commits, Esc cancels
+/// (a one-item repeater re-creates the field when another preset loads).
+component NameField inherits HorizontalLayout {
+    in property <string> name;
+    in property <length> size: 26px;
+    in property <length> max-w;
+    callback rename(string);
+    callback focus-keys;
+    height: 36px;
+    for nm in [root.name]: Rectangle {
+        width: Math.max(120px, Math.min(ti.preferred-width + 20px, root.max-w));
+        height: root.height;
+        horizontal-stretch: 0;
+        Rectangle {
+            y: parent.height - 2px;
+            height: ti.has-focus ? 2px : 1px;
+            background: ti.has-focus ? T.accent : transparent;
+        }
+        ti := TextInput {
+            x: 0px;
+            width: parent.width - 20px;
+            height: 100%;
+            vertical-alignment: center;
+            text: nm;
+            color: T.text;
+            font-family: T.display;
+            font-size: root.size;
+            font-weight: 700;
+            single-line: true;
+            accepted => {
+                self.clear-focus();
+                root.focus-keys();
+            }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    self.text = nm;
+                    self.clear-focus();
+                    root.focus-keys();
+                    return accept;
+                }
+                reject
+            }
+            changed has-focus => {
+                if !self.has-focus && self.text != nm && self.text != "" {
+                    root.rename(self.text);
+                }
+            }
+        }
+        Icon {
+            x: parent.width - 18px;
+            y: (parent.height - self.size) / 2;
+            d: Icons.edit;
+            size: 14px;
+            tint: T.text-3;
+            visible: !ti.has-focus;
+        }
+    }
+}
+
+/// Rows of the "Preset actions" menu.
+component PresetActions inherits Rectangle {
+    in property <bool> connected;
+    in property <bool> ed-dirty;
+    callback done;
+    callback open-slot-picker;
+    callback open-tags;
+    callback save-copy;
+    /// true: a .haze file with the PC data
+    callback export-tone(bool);
+    callback revert;
+    callback delete-tone;
+    callback open-discord;
+           Menu {
+               VerticalLayout {
+                   padding: 6px;
+                   Btn {
+    ghost: true;
+    menu: true;
+    height: 36px;
+                       text: "Write to amp channel…";
+                       enabled: root.connected;
+                       clicked => { root.open-slot-picker(); root.done(); }
+                   }
+                   Btn {
+    ghost: true;
+    menu: true;
+    height: 36px;
+                       text: "Edit tags…";
+                       clicked => { root.open-tags(); root.done(); }
+                   }
+                   Btn {
+    ghost: true;
+    menu: true;
+    height: 36px;
+                       text: "Duplicate";
+                       clicked => { root.save-copy(); root.done(); }
+                   }
+                   Btn {
+    ghost: true;
+    menu: true;
+    height: 36px;
+                       text: "Export .haze (PC mode)";
+                       clicked => { root.export-tone(true); root.done(); }
+                   }
+                   Btn {
+    ghost: true;
+    menu: true;
+    height: 36px;
+                       text: "Export .tsl (KATANA)";
+                       clicked => { root.export-tone(false); root.done(); }
+                   }
+                   Btn {
+    ghost: true;
+    menu: true;
+    height: 36px;
+                       text: "Revert changes";
+                       enabled: root.ed-dirty;
+                       clicked => { root.revert(); root.done(); }
+                   }
+                   Btn {
+    ghost: true;
+    menu: true;
+    height: 36px;
+                       text: "Delete (move to trash)";
+                       danger: true;
+                       clicked => { root.delete-tone(); root.done(); }
+                   }
+                   Btn {
+                       ghost: true;
+                       menu: true;
+                       height: 36px;
+                       text: "Join Discord…";
+                       clicked => { root.open-discord(); root.done(); }
+                   }
+               }
+           }
+}
+
+/// The slim header of PC mode: one row with the preset, its history, A/B, the chain preset, EQ
+/// side, the global effects and the gear browser key.
+export component PresetBar inherits Rectangle {
     in property <string> mod-key: "Ctrl";
     in property <int> selected-index;
-    in property <bool> hw-mode;
+    in property <int> tone-count;
     in property <int> ab-slot;
     in property <bool> ab-has-b;
     in property <bool> connected;
     in property <string> ed-name;
     in property <bool> ed-fav;
-    in property <string> ed-tags;
     in property <bool> ed-dirty;
-    in property <bool> ed-live;
-    in property <string> ed-amp-name;
-    in property <int> ed-fx-on;
-    in property <int> ed-fx-all;
     in property <bool> can-undo;
     in property <bool> can-redo;
-    in property <int> tone-count;
+    in property <string> chain-name;
+    in property <[ChainOpt]> chain-presets;
+    in property <bool> eq-post;
+    in property <bool> browser;
     callback rename(string);
     callback toggle-fav();
-    callback audition();
     callback save();
     callback save-copy();
     callback revert();
     callback delete-tone();
-    callback export-tone();
+    callback export-tone(bool);
     callback ab-picked(int);
     callback tone-step(int);
     callback undo();
@@ -39,311 +177,151 @@ export component RigHeader inherits HorizontalLayout {
     callback open-slot-picker;
     callback open-discord;
     callback open-tags;
-    /// give the global shortcuts the keyboard back (after a text field)
     callback focus-keys;
-    height: 58px;
-    spacing: 16px;
-    // Keep navigation stationary when the selected preset or its name changes.
-    VerticalLayout {
-        alignment: center;
+    callback chain-preset(int);
+    callback eq-position(bool);
+    callback global-fx;
+    callback browser-toggled;
+    /// Amp mode: no gear browser and no PC effects, but the state of the preset on the KATANA
+    in property <bool> amp;
+    in property <bool> ed-live;
+    in property <string> note;
+    callback audition;
+    /// a window too narrow for the wide spacing (set from the window, not from this layout)
+    in property <bool> tight;
+    height: 48px;
+    background: @linear-gradient(180deg, #211f1d, #171615);
+    Rectangle { y: 0; height: 1px; background: #ffffff0c; }
+    Rectangle { y: parent.height - 1px; height: 1px; background: #000000b0; }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: root.tight ? 8px : 12px;
+        // ---------- preset display: previous, name, next in one recessed window
         Rectangle {
-            width: 184px;
-            height: 50px;
+            horizontal-stretch: 1;
+            min-width: 340px;
+            max-width: 620px;
             border-radius: T.r;
-            background: T.panel;
+            background: @linear-gradient(180deg, #060505, #11100f);
             border-width: 1px;
-            border-color: T.edge-hi;
+            border-color: #ffffff1a;
             HorizontalLayout {
-                padding: 4px;
-                for i in 3: Rectangle {
-                    width: i == 1 ? 100px : 38px;
-                    border-radius: T.r-sm;
-                    background: nav.pressed ? T.fill-press : nav.has-hover ? T.fill-hover : transparent;
-                    if i != 1: Icon {
-                        d: i == 0 ? Icons.chevron-left : Icons.chevron-right;
-                        tint: nav.has-hover ? T.accent : T.text;
-                        size: 18px;
-                    }
-                    if i == 1: VerticalLayout {
-                        alignment: center;
-                        spacing: 2px;
-                        HorizontalLayout {
-                            alignment: center;
-                            spacing: 4px;
-                            Text { text: "Presets"; color: T.text; font-size: 13px; font-weight: 700; }
-                            VerticalLayout {
-                                alignment: center;
-                                Icon { d: Icons.chevron-down; size: 13px; tint: T.accent; }
-                            }
-                        }
-                        Text {
-                            text: selected-index >= 0 ? (selected-index + 1) + " / " + tone-count : "Browse";
-                            color: T.text-2;
-                            horizontal-alignment: center;
-                            font-family: T.mono;
-                            font-size: 11px;
-                        }
-                    }
-                    nav := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            if i == 1 { root.open-picker(); }
-                            else { root.tone-step(i - 1); }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    VerticalLayout {
-        horizontal-stretch: 1;
-        alignment: center;
-        spacing: 1px;
-        HorizontalLayout {
-            spacing: 6px;
-            // the name is a field: underline says so, Enter or leaving it commits, Esc cancels
-            // (a one-item repeater re-creates the field when another preset loads)
-            for nm in [ed-name]: Rectangle {
-                width: Math.max(120px, Math.min(ti.preferred-width + 20px, Math.min(520px, root.width * 0.34)));
-                height: 36px;
-                horizontal-stretch: 0;
+                padding-left: 3px;
+                padding-right: 6px;
+                spacing: 6px;
+                VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; ghost: true; compact: true; icon: Icons.chevron-left; tip: "Previous preset"; clicked => { root.tone-step(-1); } } }
                 Rectangle {
-                    y: parent.height - 2px;
-                    height: ti.has-focus ? 2px : 1px;
-                    background: ti.has-focus ? T.accent : transparent;
-                }
-                ti := TextInput {
-                    x: 0px;
-                    width: parent.width - 20px;
-                    height: 100%;
-                    vertical-alignment: center;
-                    text: nm;
-                    color: T.text;
-                    font-family: T.display;
-                    font-size: 26px;
-                    font-weight: 700;
-                    single-line: true;
-                    accepted => {
-                        self.clear-focus();
-                        focus-keys();
-                    }
-                    key-pressed(e) => {
-                        if e.text == Key.Escape {
-                            self.text = nm;
-                            self.clear-focus();
-                            focus-keys();
-                            return accept;
+                    width: 76px;
+                    border-radius: T.r-sm;
+                    background: pick.has-hover ? T.fill-hover : transparent;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Text {
+                            text: root.selected-index >= 0 ? (root.selected-index + 1) + "/" + root.tone-count : "Browse";
+                            color: T.accent;
+                            font-family: T.mono;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
                         }
-                        reject
+                        VerticalLayout { alignment: center; Icon { d: Icons.chevron-down; size: 13px; tint: T.accent; } }
                     }
-                    changed has-focus => {
-                        if !self.has-focus && self.text != nm && self.text != "" {
-                            rename(self.text);
-                        }
+                    pick := TouchArea { mouse-cursor: pointer; clicked => { root.open-picker(); } }
+                }
+                VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; ghost: true; compact: true; icon: Icons.chevron-right; tip: "Next preset"; clicked => { root.tone-step(1); } } }
+                VerticalLayout { alignment: center; Rectangle { width: 1px; height: 18px; background: T.edge-hi; } }
+                if root.ed-dirty: VerticalLayout { alignment: center; Rectangle { width: 7px; height: 7px; border-radius: 4px; background: T.accent; } }
+                VerticalLayout {
+                    alignment: center;
+                    NameField {
+                        height: 30px;
+                        name: root.ed-name;
+                        size: 16px;
+                        max-w: root.tight ? 170px : 300px;
+                        rename(n) => { root.rename(n); }
+                        focus-keys => { root.focus-keys(); }
                     }
                 }
-                Icon {
-                    x: parent.width - 18px;
-                    y: (parent.height - self.size) / 2;
-                    d: Icons.edit;
-                    size: 14px;
-                    tint: T.text-3;
-                    visible: !ti.has-focus;
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle {
+                    width: 24px;
+                    Icon { d: Icons.star; size: 16px; filled: root.ed-fav; tint: root.ed-fav ? T.accent : T.text-3; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.toggle-fav(); } }
                 }
             }
-            Rectangle {
-                width: 24px;
-                Icon {
-                    d: Icons.star;
-                    size: 18px;
-                    filled: ed-fav;
-                    tint: ed-fav ? T.accent : T.text-2;
-                }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { toggle-fav(); }
-                }
-            }
-            Rectangle { horizontal-stretch: 1; }
         }
         HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: ed-amp-name;
-                font-weight: 600;
-                color: T.accent-hi;
-                font-size: 13px;
-                vertical-alignment: center;
-            }
-            Text {
-                horizontal-stretch: 1;
-                overflow: elide;
-                text: "·   " + ed-fx-on + " / " + ed-fx-all + " effects active" + (ed-tags == "" ? "" : "   ·   #" + ed-tags);
-                color: T.text-2;
-                font-size: 13px;
-                vertical-alignment: center;
-            }
+            horizontal-stretch: 0;
+            spacing: 4px;
+            VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; compact: true; ghost: !root.ed-dirty; enabled: root.ed-dirty; text: "Revert"; clicked => { root.revert(); } } }
+            VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; compact: true; primary: root.ed-dirty; enabled: root.ed-dirty; text: root.ab-slot == 1 ? "Save B" : "Save"; clicked => { root.save(); } } }
         }
-    }
-    if ed-dirty: VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 0;
         HorizontalLayout {
-            spacing: 6px;
-            Btn {
-                horizontal-stretch: 0;
-                compact: true;
-                text: "Revert";
-                clicked => { revert(); }
-            }
-            // the one primary action while there is something to save
-            Btn {
-                horizontal-stretch: 0;
-                primary: true;
-                compact: true;
-                text: ab-slot == 1 ? "Save B" : "Save";
-                clicked => { save(); }
-            }
+            horizontal-stretch: 0;
+            spacing: 0px;
+            VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; ghost: true; compact: true; icon: Icons.undo; enabled: root.can-undo; tip: "Undo (" + root.mod-key + "+Z)"; clicked => { root.undo(); } } }
+            VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; ghost: true; compact: true; icon: Icons.redo; enabled: root.can-redo; tip: "Redo (" + root.mod-key + "+Y)"; clicked => { root.redo(); } } }
         }
-    }
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 0;
         HorizontalLayout {
+            horizontal-stretch: 0;
             spacing: 2px;
-            Btn {
-                horizontal-stretch: 0;
-                ghost: true;
-                icon: Icons.undo;
-                enabled: can-undo;
-                tip: "Undo (" + root.mod-key + "+Z)";
-                clicked => { undo(); }
-            }
-            Btn {
-                horizontal-stretch: 0;
-                ghost: true;
-                icon: Icons.redo;
-                enabled: can-redo;
-                tip: "Redo (" + root.mod-key + "+Y)";
-                clicked => { redo(); }
-            }
+            VerticalLayout { alignment: center; horizontal-stretch: 0; Pick { text: "A"; width: 40px; active: root.ab-slot == 0; clicked => { root.ab-picked(0); } } }
+            VerticalLayout { alignment: center; horizontal-stretch: 0; Pick { text: root.ab-has-b ? "B" : "+B"; width: 40px; active: root.ab-slot == 1; clicked => { root.ab-picked(1); } } }
         }
-    }
-    // A/B snapshot compare lives with the preset it compares
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 0;
-        Rectangle {
+        VerticalLayout {
+            alignment: center;
             horizontal-stretch: 0;
-            height: 34px;
-            width: ab.preferred-width + 6px;
-            border-radius: T.r;
-            background: T.panel;
-            border-width: 1px;
-            border-color: T.edge-hi;
-            ab := HorizontalLayout {
-                x: 3px;
-                y: 3px;
-                height: 28px;
-                spacing: 2px;
-                Pick {
-                    text: "A";
-                    width: 36px;
-                    active: ab-slot == 0;
-                    clicked => { ab-picked(0); }
-                }
-                Pick {
-                    text: ab-has-b ? "B" : "+B";
-                    width: 36px;
-                    active: ab-slot == 1;
-                    clicked => { ab-picked(1); }
-                }
-            }
+            more-btn := Btn { horizontal-stretch: 0; ghost: true; compact: true; icon: Icons.more; filled: true; tip: "Preset actions"; clicked => { more-menu.show(); } }
         }
-    }
-    if connected && hw-mode: VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 0;
-        Btn {
+        Rectangle { horizontal-stretch: 1; }
+        if root.amp: Text { text: root.note; color: T.text-2; font-size: 12.5px; vertical-alignment: center; overflow: elide; min-width: 0px; }
+        // ---------- chain
+        VerticalLayout {
+            alignment: center;
             horizontal-stretch: 0;
-            compact: true;
-            text: ed-live ? "On amp" : "Send to amp";
-            clicked => { audition(); }
+            chain-btn := Btn { horizontal-stretch: 0; compact: true; text: "Order: " + root.chain-name; clicked => { chain-menu.show(); } }
         }
-    }
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 0;
-        more-btn := Btn {
+        if !root.amp: HorizontalLayout {
             horizontal-stretch: 0;
-            ghost: true;
-            icon: Icons.more;
-            filled: true;
-            tip: "Preset actions";
-            clicked => { more-menu.show(); }
+            spacing: 3px;
+            Text { text: "EQ"; color: T.text-2; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+            VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; compact: true; text: "Pre"; tip: "Shape the input before the amp"; active: !root.eq-post; clicked => { root.eq-position(false); } } }
+            VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; compact: true; text: "Post"; tip: "Shape the sound after the amp and cabinet"; active: root.eq-post; clicked => { root.eq-position(true); } } }
         }
+        if !root.amp: VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; compact: true; text: "Global FX"; tip: "Effects over every preset"; clicked => { root.global-fx(); } } }
+        if root.amp && root.connected: VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; compact: true; active: root.ed-live; text: root.ed-live ? "On amp" : "Send to amp"; clicked => { root.audition(); } } }
+        if !root.amp: VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { horizontal-stretch: 0; compact: true; text: "Gear"; icon: Icons.panel; active: root.browser; clicked => { root.browser-toggled(); } } }
     }
     more-menu := PopupWindow {
-        x: parent.width - 236px;
-        y: 54px;
+        x: more-btn.absolute-position.x - root.absolute-position.x;
+        y: 44px;
         width: 236px;
-        height: 7 * 36px + 12px;
-        Menu {
-            VerticalLayout {
-                padding: 6px;
-                Btn {
- ghost: true;
- menu: true;
- height: 36px;
-                    text: "Write to amp channel…";
-                    enabled: connected;
-                    clicked => { open-slot-picker(); more-menu.close(); }
-                }
-                Btn {
- ghost: true;
- menu: true;
- height: 36px;
-                    text: "Edit tags…";
-                    clicked => { open-tags(); more-menu.close(); }
-                }
-                Btn {
- ghost: true;
- menu: true;
- height: 36px;
-                    text: "Duplicate";
-                    clicked => { save-copy(); more-menu.close(); }
-                }
-                Btn {
- ghost: true;
- menu: true;
- height: 36px;
-                    text: "Export .tsl";
-                    clicked => { export-tone(); more-menu.close(); }
-                }
-                Btn {
- ghost: true;
- menu: true;
- height: 36px;
-                    text: "Revert changes";
-                    enabled: ed-dirty;
-                    clicked => { revert(); more-menu.close(); }
-                }
-                Btn {
- ghost: true;
- menu: true;
- height: 36px;
-                    text: "Delete (move to trash)";
-                    danger: true;
-                    clicked => { delete-tone(); more-menu.close(); }
-                }
-                Btn {
-                    ghost: true;
-                    menu: true;
-                    height: 36px;
-                    text: "Join Discord…";
-                    clicked => { open-discord(); more-menu.close(); }
-                }
-            }
+        height: 8 * 36px + 12px;
+        PresetActions {
+            connected: root.connected;
+            ed-dirty: root.ed-dirty;
+            done => { more-menu.close(); }
+            open-slot-picker => { root.open-slot-picker(); }
+            open-tags => { root.open-tags(); }
+            save-copy => { root.save-copy(); }
+            export-tone(haze) => { root.export-tone(haze); }
+            revert => { root.revert(); }
+            delete-tone => { root.delete-tone(); }
+            open-discord => { root.open-discord(); }
+        }
+    }
+    chain-menu := PopupWindow {
+        x: min(chain-btn.absolute-position.x - root.absolute-position.x, root.width - 552px);
+        y: 44px;
+        width: 540px;
+        height: root.chain-presets.length * 58px + 44px;
+        ChainMenu {
+            chain-presets: root.chain-presets;
+            picked(i) => { root.chain-preset(i); chain-menu.close(); }
         }
     }
 }

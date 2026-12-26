@@ -1,6 +1,6 @@
 //! The TMB tone stack: digital filter matches the circuit, and the knobs act like an amp's.
 
-use haze_dsp::tonestack::{analog_response, ToneStack, BASSMAN, FENDER_BF, MARSHALL, MODERN};
+use haze_dsp::tonestack::{analog_response, ToneStack, BASS, BASSMAN, FENDER_BF, MARSHALL, MODERN};
 
 const FS: f32 = 48000.0;
 
@@ -16,7 +16,7 @@ fn circuit_db(p: &haze_dsp::tonestack::StackParts, t: f64, b: f64, m: f64, hz: f
 #[test]
 fn digital_filter_matches_the_circuit() {
     let mut worst = 0f64;
-    for p in [FENDER_BF, BASSMAN, MARSHALL, MODERN] {
+    for p in [FENDER_BF, BASSMAN, BASS, MARSHALL, MODERN] {
         for (t, b, m) in [
             (0.5, 0.5, 0.5),
             (0.2, 0.8, 0.3),
@@ -55,7 +55,7 @@ fn fender_scoops_the_mids() {
 
 #[test]
 fn knobs_do_what_they_say() {
-    for p in [FENDER_BF, BASSMAN, MARSHALL, MODERN] {
+    for p in [FENDER_BF, BASSMAN, BASS, MARSHALL, MODERN] {
         let d = |t, b, m, hz| circuit_db(&p, t, b, m, hz);
         assert!(
             d(0.5, 0.9, 0.5, 80.0) > d(0.5, 0.1, 0.5, 80.0) + 6.0,
@@ -80,7 +80,7 @@ fn marshall_has_more_mids_than_fender() {
 
 #[test]
 fn filter_is_stable_everywhere() {
-    for p in [FENDER_BF, BASSMAN, MARSHALL, MODERN] {
+    for p in [FENDER_BF, BASSMAN, BASS, MARSHALL, MODERN] {
         for i in 0..=10 {
             let k = i as f32 / 10.0;
             let mut s = ToneStack::default();

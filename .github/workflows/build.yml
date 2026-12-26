@@ -48,7 +48,7 @@ jobs:
       - name: Test
         run: cargo test --release --workspace --locked
       - name: Build
-        run: cargo build --release --locked -p katana-studio
+        run: cargo build --release --locked -p katana-studio -p haze-keys
       - name: Package
         run: |
           d=haze-linux-x86_64
@@ -56,10 +56,16 @@ jobs:
           cp target/release/haze packaging/install.sh packaging/haze.desktop packaging/haze.svg packaging/haze-*.png LICENSE "$d"/
           cp crates/haze-dsp/kit/LICENSE.txt "$d/LICENSE-Haze-Acoustic.txt"
           tar czf "$d.tar.gz" "$d"
+          d=haze-keys-linux-x86_64
+          mkdir "$d"
+          cp target/release/haze-keys packaging/install-keys.sh packaging/haze-keys.desktop packaging/haze-keys.svg LICENSE "$d"/
+          tar czf "$d.tar.gz" "$d"
       - uses: actions/upload-artifact@v4
         with:
           name: haze-linux-x86_64
-          path: haze-linux-x86_64.tar.gz
+          path: |
+            haze-linux-x86_64.tar.gz
+            haze-keys-linux-x86_64.tar.gz
 
   windows:
     runs-on: windows-latest
@@ -71,10 +77,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --release --locked -p katana-studio
+        run: cargo build --release --locked -p katana-studio -p haze-keys
       - name: Smoke test
         shell: bash
         run: |
+          ./target/release/haze-keys.exe --png shot-keys.png
+          test -s shot-keys.png
           ./target/release/haze.exe --png shot.png --size 1280x800
           test -s shot.png
       - name: Package
@@ -84,12 +92,18 @@ jobs:
           Copy-Item target/release/haze.exe, packaging/windows/README.txt, LICENSE haze-windows-x86_64/
           Copy-Item crates/haze-dsp/kit/LICENSE.txt haze-windows-x86_64/LICENSE-Haze-Acoustic.txt
           Compress-Archive -Path haze-windows-x86_64 -DestinationPath haze-windows-x86_64.zip
+          New-Item -ItemType Directory haze-keys-windows-x86_64 | Out-Null
+          Copy-Item target/release/haze-keys.exe, LICENSE haze-keys-windows-x86_64/
+          Copy-Item packaging/windows/README-keys.txt haze-keys-windows-x86_64/README.txt
+          Compress-Archive -Path haze-keys-windows-x86_64 -DestinationPath haze-keys-windows-x86_64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: haze-windows-x86_64
           path: |
             haze-windows-x86_64.zip
+            haze-keys-windows-x86_64.zip
             shot.png
+            shot-keys.png
 
   macos:
     runs-on: macos-15
@@ -143,7 +157,7 @@ jobs:
         with:
           merge-multiple: true
       - name: Checksums
-        run: sha256sum haze-linux-x86_64.tar.gz haze-windows-x86_64.zip haze-macos-universal.zip > SHA256SUMS
+        run: sha256sum haze-linux-x86_64.tar.gz haze-windows-x86_64.zip haze-macos-universal.zip haze-keys-linux-x86_64.tar.gz haze-keys-windows-x86_64.zip > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
@@ -152,4 +166,6 @@ jobs:
             haze-linux-x86_64.tar.gz
             haze-windows-x86_64.zip
             haze-macos-universal.zip
+            haze-keys-linux-x86_64.tar.gz
+            haze-keys-windows-x86_64.zip
             SHA256SUMS

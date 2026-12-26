@@ -16,3 +16,278 @@ export struct ChainOpt {
     flow: string,
     current: bool,
 }
+
+/// How a piece of gear looks (src/gear_look.rs). For an amp `shape` is its PC voicing (-1 a
+/// capture or no amp), for a cabinet the number of speakers.
+export struct GearLook {
+    /// 0 compact pedal, 1 square box, 2 wide pedal with two switches, 3 mini pedal, 4 round fuzz,
+    /// 5 treadle, 6 rack panel, 7 tape unit, 8 rack unit with a screen, 9 slider equalizer
+    shape: int,
+    hue: color,
+    /// second colour: stripes, frame, graphic
+    trim: color,
+    /// print where the name stands, and print on the first colour
+    ink: color,
+    print: color,
+    /// how the second colour lies on the body: 0 plain, 1 upper half, 2 sash, 3 stripes, 4 frame
+    pat: int,
+    /// faceplate graphic (`GearArt` in ui/gear-icon.slint), 0 none
+    art: int,
+    knobs: int,
+}
+
+/// Front of a cabinet in the pixels of its picture
+export struct CabFront { w: int, h: int }
+
+/// One place on the signal strip of PC mode, in the order the engine plays.
+export struct ChainSlot {
+    /// 0 preset block, 1 rack block, 2 amp A, 3 cab A, 4 amp B, 5 cab B, 6 "+" before the amp,
+    /// 7 "+" at the end
+    kind: int,
+    /// chain index of a preset block, rack index of a rack block
+    index: int,
+    /// 1: the second EQ, a section of the EQ block
+    section: int,
+    /// 0 the common line, 1 the upper branch, 2 the lower one; 3 and 4 the paths of a split
+    /// inside branch A, 5 and 6 inside branch B
+    row: int,
+    /// left edge and width in strip units
+    x: float,
+    w: float,
+    title: string,
+    detail: string,
+    /// panel of an amp
+    hue: color,
+    look: GearLook,
+    led: int,
+    /// Glyphs index of a preset block
+    glyph: int,
+    on: bool,
+    has-sw: bool,
+    movable: bool,
+    can-remove: bool,
+    can-copy: bool,
+    /// a block of the KATANA preset
+    katana: bool,
+    /// why it cannot be moved, "" when it can
+    locked: string,
+    /// it is in the hand: its slot is only a place holder
+    ghost: bool,
+}
+
+/// What is being dragged: a slot of the strip (kind, index and section of `ChainSlot`) or gear
+/// of the browser, kinds 10 to 14 (src/pc_chain.rs). Kind -1: nothing.
+export struct DragItem {
+    kind: int,
+    index: int,
+    section: int,
+    model: int,
+}
+
+/// What letting go would do.
+export struct DropSpot {
+    /// 0 nothing, 1 insert, 2 replace, 3 take off the chain, 4 not possible
+    action: int,
+    /// the place on the strip, in units
+    x: float,
+    w: float,
+    row: int,
+    text: string,
+    /// amps and cabinets: 1 for the second one
+    target: int,
+}
+
+// ---------- PC rack, cabinet mix and second amp (src/rack_ui.rs)
+
+export struct RackControl {
+    label: string,
+    unit: string,
+    value: int,
+    minimum: int,
+    maximum: int,
+}
+
+export struct RackRow {
+    label: string,
+    /// printed above the name: "DELAY"
+    family: string,
+    look: GearLook,
+    enabled: bool,
+    pre: bool,
+    variants: bool,
+    a: RackControl,
+    b: RackControl,
+    c: RackControl,
+}
+
+export struct AssetRow {
+    title: string,
+    name: string,
+    pinned: bool,
+    missing: bool,
+    can-pin: bool,
+}
+
+/// One channel of the mixer behind a cabinet.
+export struct StripUi {
+    name: string,
+    /// mic 2 is only there once it is set up
+    there: bool,
+    level: int,
+    level-text: string,
+    /// the balance; of the room its width
+    pan: RackControl,
+    pan-text: string,
+    mute: bool,
+    invert: bool,
+    solo: bool,
+}
+
+/// Meters of the mixer on the stage, 0..1 from -60 dB to 0 dB.
+export struct DeskPeaks {
+    mic1: float,
+    mic2: float,
+    room-l: float,
+    room-r: float,
+    bus-l: float,
+    bus-r: float,
+    di: float,
+}
+
+export struct CabUi {
+    /// the preset has a mixer of its own
+    desk: bool,
+    on: bool,
+    a-name: string,
+    name: string,
+    missing: bool,
+    // a list would rebuild the strips on every change and drop the drag
+    s1: StripUi,
+    s2: StripUi,
+    s3: StripUi,
+    s4: StripUi,
+    s5: StripUi,
+    /// soloed strip from 1, 0 none
+    solo: int,
+    a-mic: string,
+    b-mic: string,
+    a-mic-at: int,
+    b-mic-at: int,
+    a-speaker: string,
+    b-speaker: string,
+    speaker-at: int,
+    a-cone: int,
+    b-cone: int,
+    a-angle: RackControl,
+    b-angle: RackControl,
+    room-kind: string,
+    room-kind-at: int,
+    delay: RackControl,
+    delay-text: string,
+    hp: RackControl,
+    lp: RackControl,
+    // where the mics stand (percent from the centre, cm from the grille) and the room
+    a-pos: RackControl,
+    a-dist: RackControl,
+    b-pos: RackControl,
+    b-dist: RackControl,
+    room-size: RackControl,
+}
+
+/// A piece of the strip's cable, see `Wire` in src/pc_chain.rs: x in strip units, -1 the IN
+/// socket, -2 the OUT socket.
+export struct ChainWire {
+    x0: float,
+    x1: float,
+    row0: int,
+    row1: int,
+    /// along a row: this end goes into a bend; from row to row: `bend0` opens to the right
+    bend0: bool,
+    bend1: bool,
+    /// the start of amp branch A (1) or B (2), where its key sits
+    amp: int,
+}
+
+export struct SplitUi {
+    on: bool,
+    /// the split is in a mono part of the chain (no panorama)
+    before: bool,
+    /// what that means for its mixer
+    note: string,
+    a-level: RackControl,
+    b-level: RackControl,
+    a-pan: RackControl,
+    b-pan: RackControl,
+    a-pan-text: string,
+    b-pan-text: string,
+}
+
+export struct DualUi {
+    on: bool,
+    amp: string,
+    /// PC voicing, -1 for a capture or the clean DI
+    voice: int,
+    amp-missing: bool,
+    ir: string,
+    ir-missing: bool,
+    invert: bool,
+    mute-a: bool,
+    mute-b: bool,
+    solo: int,
+    gain: RackControl,
+    bass: RackControl,
+    middle: RackControl,
+    treble: RackControl,
+    volume: RackControl,
+    drive: RackControl,
+    a-level: RackControl,
+    b-level: RackControl,
+    a-pan: RackControl,
+    b-pan: RackControl,
+    a-pan-text: string,
+    b-pan-text: string,
+    delay: RackControl,
+    delay-text: string,
+}
+
+export struct GearModel {
+    name: string,
+    look: GearLook,
+    item: DragItem,
+    /// where it plays: in the PC rack, or in a block of the KATANA preset
+    tag: string,
+    fav: bool,
+}
+
+export struct GearGroup {
+    title: string,
+    models: [GearModel],
+}
+
+/// How an amp of PC mode looks next to its picture (src/amp_look.rs).
+export struct AmpLook {
+    name: string,
+    /// panel on top and speaker below, instead of a head
+    combo: bool,
+    /// name plate of brass, not steel
+    brass: bool,
+    /// a pale panel, for dark lettering
+    pale: bool,
+    /// knobs that suit it, as `Photo.knob` numbers them
+    finish: int,
+    /// colour of the panel
+    hue: color,
+}
+
+/// An amp voicing, capture or IR. `key` is what the preset stores, to mark the one in use.
+export struct GearAsset {
+    name: string,
+    key: string,
+    /// one line on what it is like (amps)
+    about: string,
+    /// cabinets
+    look: GearLook,
+    /// place in the unfiltered list
+    index: int,
+    fav: bool,
+}

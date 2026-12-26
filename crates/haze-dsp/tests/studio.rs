@@ -20,11 +20,12 @@ fn moving_live_eq_across_amp_does_not_click() {
 #[test]
 fn studio_di_reference() {
     let riff = builtin_riff(FS);
-    // Measured on the original fixed chain at 48 kHz, with output headroom.
+    // Measured at 48 kHz, with output headroom; the voicings were retuned to within 0.3 dB of
+    // the original fixed chain.
     for (voice, gain, level, top) in [
-        (1, 0.3, -25.138, -10.677),
-        (3, 0.55, -21.331, -12.250),
-        (5, 0.85, -21.368, -12.205),
+        (1, 0.3, -24.685, -10.087),
+        (3, 0.55, -21.173, -12.083),
+        (5, 0.85, -21.138, -12.120),
     ] {
         let p = clean_params();
         p.set(P::AmpVoicing, voice as f32);

@@ -1,0 +1,547 @@
+// Gear browser of PC mode: a panel beside the stage with everything the PC chain can take.
+// Click a piece to add it where such gear usually goes, or drag it to a place on the strip or
+// onto a slot. Rack models play in the PC engine only; the KATANA ones are types of the preset's
+// own blocks, which the amp plays too. Static drawings only: nothing here redraws while idle.
+import { ListView, ScrollView } from "std-widgets.slint";
+import { T } from "theme.slint";
+import { Btn, Icons, SearchField } from "widgets.slint";
+import { Pick } from "parts.slint";
+import { GearIcon, AmpArt } from "gear-icon.slint";
+import { GearGroup, GearModel, GearAsset, GearLook, DragItem, CabUi } from "types.slint";
+
+/// What a tile hands over when it is dragged.
+export struct Carried {
+    item: DragItem,
+    /// GearIcon.kind
+    kind: int,
+    look: GearLook,
+    hue: color,
+    title: string,
+}
+
+/// Round key in the corner of a tile.
+component Key inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> lit;
+    out property <bool> has: ka.has-hover;
+    callback clicked;
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: lit ? T.accent.with-alpha(0.3) : ka.has-hover ? #4a4845 : #000000a0;
+    border-width: 1px;
+    border-color: lit ? T.accent : #ffffff30;
+    Text { text: root.glyph; color: root.lit ? T.accent : T.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+    ka := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Tile inherits Rectangle {
+    in property <bool> active: true;
+    in property <bool> current;
+    in property <string> name;
+    in property <Carried> what;
+    /// name under the picture
+    in property <bool> caption: true;
+    callback picked;
+    callback grabbed(Carried, length, length);
+    callback moved-to(length, length);
+    callback released;
+    callback cancelled;
+    in property <bool> fav;
+    /// the listen and favourite keys
+    in property <bool> extras: true;
+    /// this piece is being auditioned
+    in property <bool> playing;
+    callback hear;
+    callback star;
+    /// the pointer left the tile: an audition ends
+    callback left;
+    out property <bool> hovered: (ta.has-hover || ear.has || mark.has) && active;
+    changed hovered => { if !self.hovered && root.playing { root.left(); } }
+    border-radius: T.r;
+    border-width: 1px;
+    border-color: current ? T.accent : hovered ? T.accent.with-alpha(0.6) : #ffffff10;
+    background: hovered ? #ffffff14 : @linear-gradient(180deg, #ffffff0c, #ffffff04);
+    opacity: active ? 1 : 0.45;
+    clip: true;
+    ta := TouchArea {
+        property <length> px;
+        property <length> py;
+        /// 0 up, 1 pressed, 2 in the hand
+        property <int> hold;
+        enabled: root.active;
+        mouse-cursor: self.hold == 2 ? grabbing : pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.px = self.mouse-x;
+                self.py = self.mouse-y;
+                self.hold = 1;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                if self.hold == 2 {
+                    self.hold = 0;
+                    root.moved-to(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    root.released();
+                } else {
+                    if self.hold == 1 && self.has-hover { root.picked(); }
+                    self.hold = 0;
+                }
+            }
+            if e.kind == PointerEventKind.cancel {
+                if self.hold == 2 { root.cancelled(); }
+                self.hold = 0;
+            }
+        }
+        moved => {
+            if self.hold == 1 && (abs(self.mouse-x - self.px) > 4px || abs(self.mouse-y - self.py) > 4px) {
+                self.hold = 2;
+                root.grabbed(root.what, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+            if self.hold == 2 { root.moved-to(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        }
+    }
+    @children
+    if root.caption: Text {
+        x: 4px;
+        y: parent.height - 21px;
+        width: parent.width - 8px;
+        text: root.name;
+        color: root.current ? T.accent : T.text;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    ear := Key {
+        x: root.width - 2 * self.width - 6px;
+        y: 4px;
+        visible: root.extras && root.active && (root.hovered || root.playing);
+        glyph: "♪";
+        lit: root.playing;
+        clicked => { root.hear(); }
+    }
+    mark := Key {
+        x: root.width - self.width - 4px;
+        y: 4px;
+        visible: root.extras && root.active && (root.hovered || root.fav);
+        glyph: root.fav ? "★" : "☆";
+        lit: root.fav;
+        clicked => { root.star(); }
+    }
+}
+
+component Note inherits Text {
+    color: T.text-3;
+    font-size: 11.5px;
+    wrap: word-wrap;
+}
+
+component Segment inherits HorizontalLayout {
+    in property <[string]> names;
+    in property <int> current;
+    /// tabs of the panel: larger, with a line under the open one
+    in property <bool> tabs;
+    callback picked(int);
+    spacing: tabs ? 0px : 4px;
+    for n[i] in root.names: Rectangle {
+        horizontal-stretch: 1;
+        height: root.tabs ? 34px : 28px;
+        border-radius: root.tabs ? 0px : T.r-sm;
+        background: root.tabs ? transparent : i == root.current ? #ffffff26 : sa.has-hover ? #ffffff14 : #ffffff08;
+        Text { text: n; color: i == root.current ? (root.tabs ? T.accent : T.text) : sa.has-hover ? T.text : T.text-2; font-size: root.tabs ? 13.5px : 12px; font-weight: 600; }
+        if root.tabs: Rectangle { y: parent.height - self.height; height: i == root.current ? 3px : 1px; background: i == root.current ? T.accent : #ffffff18; }
+        sa := TouchArea { mouse-cursor: pointer; clicked => { root.picked(i); } }
+    }
+}
+
+/// Microphones, speakers or rooms: a name and what it does.
+component Parts inherits ListView {
+    in property <[GearAsset]> items;
+    in property <int> current;
+    in property <bool> ready;
+    callback picked(int);
+    mouse-drag-pan-enabled: false;
+    for a in root.items: Rectangle {
+        height: 54px;
+        Rectangle {
+            property <bool> now: a.index == root.current;
+            width: parent.width - 12px;
+            height: 48px;
+            border-radius: T.r;
+            background: now ? T.accent.with-alpha(0.14) : pa.has-hover ? #ffffff14 : #ffffff08;
+            border-width: 1px;
+            border-color: now ? T.accent : #ffffff12;
+            Text { x: 12px; y: 7px; text: a.name; color: parent.now ? T.accent : T.text; font-size: 13px; font-weight: 700; }
+            Text { x: 12px; y: 26px; width: parent.width - 24px; text: a.key; color: T.text-3; font-size: 11.5px; overflow: elide; }
+            pa := TouchArea { enabled: root.ready; mouse-cursor: pointer; clicked => { root.picked(a.index); } }
+        }
+    }
+}
+
+export component GearBrowser inherits Rectangle {
+    in property <[GearGroup]> effects;
+    /// what the search and the favourites filter leave of the three lists
+    in property <[GearModel]> found;
+    in property <[GearAsset]> amps-shown;
+    in property <[GearAsset]> cabs-shown;
+    in property <DragItem> heard;
+    in property <int> heard-target;
+    in-out property <string> query;
+    in-out property <bool> favs-only;
+    callback search(string, bool);
+    callback audition(DragItem, int);
+    callback audition-stop;
+    callback favourite(DragItem);
+    callback focus-keys;
+    /// clean DI, the modelled voicings, then the captures of the library
+    in property <[GearAsset]> amps;
+    in property <[GearAsset]> cabs;
+    in property <int> rack-count;
+    in property <bool> has-tone;
+    in property <bool> unsupported;
+    in property <bool> can-undo;
+    /// name of the slot that the next pick replaces, "" none
+    in property <string> replacing;
+    /// marks: what plays now
+    in property <string> amp-a;
+    in property <string> amp-b;
+    in property <string> cab-a;
+    in property <string> cab-b;
+    in property <string> cab-2;
+    in property <bool> dual-on;
+    in property <bool> cab-on;
+    /// 0 effects, 1 amps, 2 cabinets
+    in-out property <int> tab;
+    /// 0 auto, 1 before the amp, 2 after it
+    in-out property <int> position;
+    /// 0 the preset's amp, 1 the second one
+    in-out property <int> amp-target;
+    /// 0 the preset's cabinet, 1 its second mic, 2 the cabinet of amp B
+    in-out property <int> cab-target;
+    /// category of effects on show
+    in-out property <int> group;
+    callback add(DragItem);
+    callback grabbed(Carried, length, length);
+    callback moved-to(length, length);
+    callback released;
+    callback cancelled;
+    callback replace-cancel;
+    callback undo;
+    /// target (`amp-target`), index in `amps`
+    callback amp-picked(int, int);
+    /// target (`cab-target`), index in `cabs`, -1 the built-in cabinet
+    callback cab-picked(int, int);
+    callback library;
+    callback close;
+    /// what a cabinet is made of besides its box, and the one it goes to
+    in property <[GearAsset]> mics;
+    in property <[GearAsset]> speakers;
+    in property <[GearAsset]> rooms;
+    in property <CabUi> mounted;
+    callback part-picked(string, int);
+    /// 0 all, 1 to 3 one, two and four speakers, 4 bass, 5 the files of the library
+    in-out property <int> cab-size;
+    callback cab-size-picked;
+    /// 0 cabinet, 1 speaker, 2 microphone, 3 room
+    property <int> part;
+
+    property <bool> filtering: query != "" || favs-only;
+    property <[GearModel]> listed: filtering ? found : shown.models;
+    function playing(item: DragItem, target: int) -> bool {
+        heard.kind == item.kind && heard.index == item.index && heard.model == item.model && heard-target == target
+    }
+    // whatever changes what a pick would do ends the audition
+    changed tab => { audition-stop(); }
+    changed position => { audition-stop(); }
+    changed amp-target => { audition-stop(); }
+    changed cab-target => { audition-stop(); }
+    changed group => { audition-stop(); }
+    property <bool> ready: has-tone && !unsupported;
+    property <bool> full: rack-count >= 16;
+    property <GearGroup> shown: effects[min(group, effects.length - 1)];
+    property <length> tile: (self.width - 24px - 8px - 12px) / 2;
+    background: @linear-gradient(90deg, #131211, #1b1a18 8%, #1b1a18);
+    Rectangle { x: 0; width: 1px; background: #000000; }
+    Rectangle { x: 1px; width: 1px; background: #ffffff10; }
+    TouchArea { }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text { text: "Gear"; color: T.text; font-size: 16px; font-weight: 800; vertical-alignment: center; horizontal-stretch: 1; }
+            Btn { horizontal-stretch: 0; compact: true; ghost: true; icon: Icons.close; tip: "Hide the browser"; clicked => { root.close(); } }
+        }
+        Segment { tabs: true; names: ["Effects", "Amps", "Cabinets"]; current: root.tab; picked(i) => { root.tab = i; } }
+        HorizontalLayout {
+            spacing: 6px;
+            SearchField {
+                horizontal-stretch: 1;
+                placeholder: "Search gear…";
+                release-keys: true;
+                text <=> root.query;
+                edited(q) => { root.search(q, root.favs-only); }
+                focus-keys => {
+                    root.query = "";
+                    root.search("", root.favs-only);
+                    root.focus-keys();
+                }
+            }
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                horizontal-stretch: 0;
+                border-radius: T.r;
+                background: root.favs-only ? T.accent.with-alpha(0.18) : fa.has-hover ? T.fill-hover : T.fill;
+                border-width: 1px;
+                border-color: root.favs-only ? T.accent : T.edge;
+                Text { text: root.favs-only ? "★" : "☆"; color: root.favs-only ? T.accent : T.text-2; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                fa := TouchArea { mouse-cursor: pointer; clicked => { root.favs-only = !root.favs-only; root.search(root.query, root.favs-only); } }
+            }
+        }
+        if !root.ready: Note {
+            text: root.unsupported ? "This preset's rack was saved by a newer Haze and cannot be edited here."
+                : "Load a preset first: gear is added to a preset.";
+            color: T.led-yellow;
+        }
+
+        if root.replacing != "": Rectangle {
+            height: 32px;
+            border-radius: T.r;
+            background: T.accent.with-alpha(0.16);
+            border-width: 1px;
+            border-color: T.accent.with-alpha(0.6);
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 4px;
+                spacing: 6px;
+                Text { horizontal-stretch: 1; text: "Pick what replaces " + root.replacing; color: T.accent; font-size: 12px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                VerticalLayout { alignment: center; horizontal-stretch: 0; Btn { compact: true; ghost: true; height: 24px; icon: Icons.close; tip: "Keep it"; clicked => { root.replace-cancel(); } } }
+            }
+        }
+
+        // ---------- effects
+        if root.tab == 0: VerticalLayout {
+            spacing: 8px;
+            Segment { names: ["Auto", "Pre amp", "Post amp"]; current: root.position; picked(i) => { root.position = i; } }
+            HorizontalLayout {
+                spacing: 6px;
+                Note {
+                    text: root.full ? "The PC rack is full: drop on a rack effect to replace it." : root.rack-count + " of 16 rack effects used";
+                    color: root.full ? T.led-yellow : T.text-3;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                // routing: click for the end of the chain (or before the amp), drag to any place
+                Tile {
+                    height: 26px;
+                    width: 62px;
+                    horizontal-stretch: 0;
+                    caption: false;
+                    extras: false;
+                    active: root.ready;
+                    what: { item: { kind: 15, index: 0, section: 0, model: 0 }, kind: 8, hue: transparent, title: "Split" };
+                    picked => { root.add({ kind: 15, index: 0, section: 0, model: 0 }); }
+                    grabbed(c, x, y) => { root.grabbed(c, x, y); }
+                    moved-to(x, y) => { root.moved-to(x, y); }
+                    released => { root.released(); }
+                    cancelled => { root.cancelled(); }
+                    Text { text: "Split"; color: T.text; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                }
+                Btn { horizontal-stretch: 0; compact: true; text: "Undo"; enabled: root.can-undo && root.ready; clicked => { root.undo(); } }
+            }
+            if root.filtering && root.found.length == 0: Note { text: root.favs-only && root.query == "" ? "No favourite effects yet: the ☆ on a piece keeps it here." : "No effect matches."; }
+            // categories, two rows
+            if !root.filtering: Rectangle {
+                height: 60px;
+                for g[i] in root.effects: Rectangle {
+                    property <length> w: (parent.width - 3 * 5px) / 4;
+                    x: mod(i, 4) * (self.w + 5px);
+                    y: floor(i / 4) * 31px;
+                    width: self.w;
+                    height: 27px;
+                    border-radius: T.r-sm;
+                    visible: g.models.length > 0;
+                    background: i == root.group ? #ffffff26 : ca.has-hover ? #ffffff14 : #ffffff08;
+                    Text { width: parent.width - 4px; text: g.title; color: i == root.group ? T.text : T.text-2; font-family: T.pedal; font-size: 12.5px; font-weight: 600; horizontal-alignment: center; overflow: elide; }
+                    ca := TouchArea { enabled: g.models.length > 0; mouse-cursor: pointer; clicked => { root.group = i; } }
+                }
+            }
+            sv := ScrollView {
+                mouse-drag-pan-enabled: false;
+                VerticalLayout {
+                    alignment: start;
+                    padding-right: 12px;
+                    Rectangle {
+                        height: ceil(root.listed.length / 2) * 136px;
+                        for m[i] in root.listed: Tile {
+                            x: mod(i, 2) * (root.tile + 8px);
+                            y: floor(i / 2) * 136px;
+                            width: root.tile;
+                            height: 128px;
+                            caption: false;
+                            // a full rack can still swap what it holds
+                            active: root.ready;
+                            fav: m.fav;
+                            playing: root.playing(m.item, root.position);
+                            hear => { root.audition(m.item, root.position); }
+                            star => { root.favourite(m.item); }
+                            left => { root.audition-stop(); }
+                            what: { item: m.item, kind: 0, look: m.look, hue: transparent, title: m.name };
+                            picked => { root.add(m.item); }
+                            grabbed(c, x, y) => { root.grabbed(c, x, y); }
+                            moved-to(x, y) => { root.moved-to(x, y); }
+                            released => { root.released(); }
+                            cancelled => { root.cancelled(); }
+                            GearIcon { y: 3px + (108px - self.height) / 2; kind: 0; size: 0; look: m.look; title: m.name; led: 1; }
+                            Text { x: 6px; y: parent.height - 16px; text: m.tag; color: T.text-3; font-family: T.pedal; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- amps
+        if root.tab == 1: VerticalLayout {
+            spacing: 8px;
+            Segment { names: ["Amp A", root.dual-on ? "Amp B" : "+ Amp B"]; current: root.amp-target; picked(i) => { root.amp-target = i; } }
+            Note {
+                text: root.amp-target == 0 ? "The amp of the preset." : "A second amp beside the first.";
+            }
+            ListView {
+                mouse-drag-pan-enabled: false;
+                for a in root.amps-shown: Rectangle {
+                    // "no amp" is a voice of the second amp only
+                    height: root.amp-target == 0 && a.index == 0 ? 0px : 92px;
+                    visible: self.height > 0px;
+                    Tile {
+                        width: parent.width - 12px;
+                        height: 86px;
+                        active: root.ready;
+                        current: root.amp-target == 0 ? root.amp-a == a.name : root.dual-on && root.amp-b == a.key;
+                        caption: false;
+                        property <color> panel: a.index == 0 ? #8a8d92 : a.index <= AmpArt.count ? AmpArt.look(a.index - 1).hue : #b8b2a8;
+                        property <GearLook> look: { shape: a.index > AmpArt.count ? -1 : a.index - 1 };
+                        what: { item: { kind: 12, index: a.index }, kind: 2, look: self.look, hue: self.panel, title: a.name };
+                        fav: a.fav;
+                        playing: root.playing(self.what.item, root.amp-target);
+                        hear => { root.audition(self.what.item, root.amp-target); }
+                        star => { root.favourite(self.what.item); }
+                        left => { root.audition-stop(); }
+                        picked => { root.amp-picked(root.amp-target, a.index); }
+                        grabbed(c, x, y) => { root.grabbed(c, x, y); }
+                        moved-to(x, y) => { root.moved-to(x, y); }
+                        released => { root.released(); }
+                        cancelled => { root.cancelled(); }
+                        GearIcon { x: 10px; y: 9px; kind: 2; size: 1; look: parent.look; hue: parent.panel; }
+                        VerticalLayout {
+                            x: 126px;
+                            width: parent.width - 134px - 30px;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: a.name;
+                                color: T.text;
+                                font-size: 13px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                                overflow: elide;
+                                max-height: a.about == "" ? 60px : 34px;
+                            }
+                            if a.about != "": Text {
+                                text: a.about;
+                                color: T.text-3;
+                                font-size: 11.5px;
+                                wrap: word-wrap;
+                                overflow: elide;
+                                max-height: 30px;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- cabinets
+        if root.tab == 2: VerticalLayout {
+            spacing: 8px;
+            Segment {
+                names: root.dual-on ? ["Cab A", root.cab-on ? "2nd mic" : "+ 2nd mic", "Cab B"] : ["Cab A", root.cab-on ? "2nd mic" : "+ 2nd mic"];
+                current: root.cab-target;
+                picked(i) => { root.cab-target = i; }
+            }
+            Note {
+                text: root.cab-target == 0 ? "The cabinet impulse response in use."
+                    : root.cab-target == 1 ? "A second impulse response, blended with the first."
+                    : "The cabinet of amp B.";
+            }
+            Segment { names: ["Cabinet", "Speaker", "Mic", "Room"]; current: root.part; picked(i) => { root.part = i; } }
+            if root.part == 0: VerticalLayout {
+                spacing: 8px;
+                if root.cab-target != 1: Rectangle {
+                    height: 34px;
+                    border-radius: T.r;
+                    background: ba.has-hover ? T.fill-press : T.fill;
+                    border-width: 1px;
+                    property <bool> now: root.cab-target == 0 ? root.cab-a == "" : root.cab-b == "built-in cabinet";
+                    border-color: self.now ? T.accent : T.edge;
+                    Text { text: "Built-in cabinet of the amp"; color: parent.now ? T.accent : T.text; font-size: 12.5px; font-weight: 600; }
+                    ba := TouchArea { enabled: root.ready; mouse-cursor: pointer; clicked => { root.cab-picked(root.cab-target, -1); } }
+                }
+                Rectangle {
+                    height: 26px;
+                    for n[i] in ["All", "1x", "2x", "4x", "Bass", "Files"]: Rectangle {
+                        property <length> w: (parent.width - 5 * 4px) / 6;
+                        x: i * (self.w + 4px);
+                        width: self.w;
+                        border-radius: T.r-sm;
+                        background: i == root.cab-size ? #ffffff26 : za.has-hover ? #ffffff14 : #ffffff08;
+                        Text { text: n; color: i == root.cab-size ? T.text : T.text-2; font-family: T.pedal; font-size: 12.5px; font-weight: 600; }
+                        za := TouchArea { mouse-cursor: pointer; clicked => { root.cab-size = i; root.cab-size-picked(); } }
+                    }
+                }
+                if root.cabs-shown.length == 0: Note { text: root.cab-size == 5 ? "The IR library is empty. Open it to add a folder of .wav files." : "No cabinet matches."; }
+                ListView {
+                    mouse-drag-pan-enabled: false;
+                    for c in root.cabs-shown: Rectangle {
+                        height: 98px;
+                        Tile {
+                            width: parent.width - 12px;
+                            height: 92px;
+                            active: root.ready;
+                            current: root.cab-target == 0 ? root.cab-a == c.name : root.cab-target == 1 ? root.cab-on && root.cab-2 == c.key : root.cab-b == c.key;
+                            caption: false;
+                            what: { item: { kind: 13, index: c.index }, kind: 3, look: c.look, title: c.name };
+                            fav: c.fav;
+                            playing: root.playing(self.what.item, root.cab-target);
+                            hear => { root.audition(self.what.item, root.cab-target); }
+                            star => { root.favourite(self.what.item); }
+                            left => { root.audition-stop(); }
+                            picked => { root.cab-picked(root.cab-target, c.index); }
+                            grabbed(c, x, y) => { root.grabbed(c, x, y); }
+                            moved-to(x, y) => { root.moved-to(x, y); }
+                            released => { root.released(); }
+                            cancelled => { root.cancelled(); }
+                            GearIcon { x: 10px; y: (parent.height - self.height) / 2; kind: 3; size: 1; look: c.look; }
+                            Text {
+                                x: 98px;
+                                width: parent.width - 106px - 30px;
+                                text: c.name;
+                                color: T.text;
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                overflow: elide;
+                                max-height: 66px;
+                            }
+                        }
+                    }
+                }
+            }
+            if root.part == 1: Parts { items: root.speakers; current: root.mounted.speaker-at; ready: root.ready; picked(i) => { root.part-picked(root.cab-target == 1 ? "b-speaker" : "a-speaker", i); } }
+            if root.part == 2: Parts { items: root.mics; current: root.cab-target == 1 ? (root.cab-on ? root.mounted.b-mic-at : -1) : root.mounted.a-mic-at; ready: root.ready; picked(i) => { root.part-picked(root.cab-target == 1 ? "b-mic" : "a-mic", i); } }
+            if root.part == 3: Parts { items: root.rooms; current: root.mounted.s3.level > -60 ? root.mounted.room-kind-at : -1; ready: root.ready; picked(i) => { root.part-picked("room-kind", i); } }
+        }
+        if root.tab > 0: Btn { text: "IR and capture library…"; clicked => { root.library(); } }
+    }
+}

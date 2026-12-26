@@ -3,7 +3,9 @@
 //! the replaced ones go back through a second ring, so they are freed on the UI thread.
 
 use crate::blocks::{Amp, Drive, Gate, HumFilter, Limiter, Modulation, Trim, TRIM_MAKEUP};
-use crate::conv::{Cabinet, IrSpectrum};
+use crate::board::{PathMix, Seg};
+use crate::conv::{Cabinet, IrSpectrum, SLOTS};
+use crate::desk::{Console, Desk};
 use crate::dual::{Branch, Settings, MAX_ALIGN};
 use crate::filters::{db, DelayLine, Fade, NoDenormals, Smooth};
 use crate::fx::{Comp, Echo, EqSlot, Verb};
@@ -13,13 +15,16 @@ use crate::params::{EqKey, Meters, Params, EQ_SLOTS, FX_SLOTS, P};
 use crate::pcfx::{PcFx, PcVals};
 use crate::practice::{Drums, Kit, LoopAction, LoopState, Looper};
 use crate::rack::{Block, Rack};
+use crate::recorder::{Recorder, Studio};
+use crate::room::Room;
+use crate::tonematch::Listener;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 /// Post-amp signal into the guitar-level domain and back: the DI riff sits at −18 LUFS at
 /// the input and around +4 LUFS after amp and cab whatever the voicing (measured).
-const POST_IN: f32 = 0.1;
-const POST_OUT: f32 = 10.0;
+pub(crate) const POST_IN: f32 = 0.1;
+pub(crate) const POST_OUT: f32 = 10.0;
 
 /// The drum bus at fader 0 dB sits about 3 dB under the DI riff through a clean amp at the
 /// output. Measured at the default output gain: guitar −16.6 dBFS RMS, the bare rock kit
@@ -32,9 +37,18 @@ pub enum Cmd {
     SetDual(Option<Box<Branch>>),
     /// its knobs, mixer and which side is audible
     EditDual(Settings, [bool; 2]),
+    /// another response for amp B's cabinet (its mics moved), faded in
+    SetDualIr(Box<IrSpectrum>),
     EditRackBlock(Block),
+    /// levels and balance of one split of the user's order
+    EditSplit(usize, PathMix),
     /// Replace the user IR (slot 3) or a built-in slot.
     SetIr(usize, Box<IrSpectrum>),
+    /// What mic 2 of a cabinet's desk hears: cabinet (0: the preset's, 1: amp B's), slot, response.
+    SetIrB(usize, usize, Box<IrSpectrum>),
+    /// The desk behind a cabinet (0: the preset's, 1: amp B's), whether mic 2 is there, and the
+    /// soloed channel (from 1; 0: none). No desk: the cabinet plays as it is.
+    SetDesk(usize, Option<Desk>, bool, u8),
     /// Replace the DI loop (built-in riff or a loaded .wav).
     SetDi(Box<Vec<f32>>),
     /// Restart the DI loop from the top.
@@ -56,6 +70,11 @@ pub enum Cmd {
     DrumsRestart,
     /// A NAM capture for the AMP stage (built, prewarmed and levelled off this thread), or none.
     SetNam(Option<Box<NamAmp>>),
+    /// The multitrack recorder's memory and controls, shared with the UI (recorder.rs).
+    SetStudio(Arc<Studio>),
+    /// Copy the processed guitar into this memory until it is full, or let go of it
+    /// (tonematch.rs).
+    Listen(Option<Arc<Listener>>),
 }
 
 /// Objects the audio thread hands back to be dropped elsewhere.
@@ -68,6 +87,8 @@ pub enum Trash {
     /// A looper export: the copy and its length in frames (0: there was nothing to copy).
     LoopExport(Box<[f32]>, usize),
     Nam(Box<NamAmp>),
+    Studio(Arc<Studio>),
+    Listener(Arc<Listener>),
 }
 
 // Each side of the amp needs its own filter history. Moving a live EQ fades
@@ -108,6 +129,8 @@ pub struct Chain {
     /// NAM capture played in place of `amp` while `P::NamOn` (nam.rs)
     nam: Option<Box<NamAmp>>,
     cabinet: Cabinet,
+    desk: Console,
+    room: Room,
     comp: Comp,
     eqs: [[RoutedEq; EQ_SLOTS]; 2],
     /// the MOD and FX slots' wah / pitch / slicer / ... types
@@ -117,11 +140,16 @@ pub struct Chain {
     rack: Rack,
     previous_rack: Option<Rack>,
     rack_fade: Fade,
+    /// samples a new order still runs unheard before it is blended in: filters that start in
+    /// the middle of a note settle first
+    rack_warm: u32,
     dual: Option<Box<Branch>>,
     previous_dual: Option<Box<Branch>>,
     dual_fade: Fade,
     /// holds the main path back when branch B is the later one
     align_a: DelayLine,
+    /// the same for what the desk puts between left and right
+    align_side: DelayLine,
     modu: Modulation,
     delay: Echo,
     delay2: Echo,
@@ -132,6 +160,8 @@ pub struct Chain {
     tracks: [Looper; 2],
     drums: Drums,
     drums_were_on: bool,
+    recorder: Recorder,
+    listener: Option<Arc<Listener>>,
     /// looper request held for the next bar line (sync) or the end of the count-in
     loop_wait: Option<LoopAction>,
     count_in: bool,
@@ -185,7 +215,7 @@ const K_D2: usize = 12;
 const K_RV: usize = 14;
 const KNOBS: usize = 16;
 /// A peak above −100 dBFS restarts the silence countdown.
-const TAIL_END: f32 = 1e-5;
+pub(crate) const TAIL_END: f32 = 1e-5;
 
 pub struct ChainHandles {
     pub cmds: rtrb::Producer<Cmd>,
@@ -225,7 +255,9 @@ impl Chain {
             drive: Drive::new(fs),
             amp: Amp::new(fs),
             nam: None,
-            cabinet: Cabinet::new(fs, (params.get(P::CabIr) as usize).min(3)),
+            cabinet: Cabinet::new(fs, (params.get(P::CabIr) as usize).min(SLOTS - 1)),
+            desk: Console::new(fs, Cabinet::empty(fs)),
+            room: Room::new(fs, params.get(P::RoomMix), params.get(P::RoomSize)),
             comp: Comp::new(fs),
             eqs: std::array::from_fn(|side| {
                 std::array::from_fn(|i| {
@@ -239,10 +271,12 @@ impl Chain {
             rack: Rack::default(),
             previous_rack: None,
             rack_fade: Fade::new(fs, true),
+            rack_warm: 0,
             dual: None,
             previous_dual: None,
             dual_fade: Fade::new(fs, true),
             align_a: DelayLine::new(MAX_ALIGN),
+            align_side: DelayLine::new(MAX_ALIGN),
             modu: Modulation::new(fs),
             delay: Echo::new(fs),
             delay2: Echo::new(fs),
@@ -252,6 +286,8 @@ impl Chain {
             tracks: [Looper::new(), Looper::new()],
             drums: Drums::new(fs),
             drums_were_on: false,
+            recorder: Recorder::new(fs),
+            listener: None,
             loop_wait: None,
             count_in: false,
             trainer_bars: 0,
@@ -340,16 +376,27 @@ impl Chain {
             if self.previous_dual.is_some() && matches!(self.cmds.peek(), Ok(Cmd::SetDual(_))) {
                 break;
             }
+            // a mic being dragged sends IRs faster than the trash is emptied: they wait
+            if self.trash.is_full()
+                && matches!(
+                    self.cmds.peek(),
+                    Ok(Cmd::SetIr(..) | Cmd::SetIrB(..) | Cmd::SetDualIr(_))
+                )
+            {
+                break;
+            }
             if self.previous_rack.is_some() && matches!(self.cmds.peek(), Ok(Cmd::SetRack(_))) {
                 break;
             }
             let Ok(c) = self.cmds.pop() else { break };
             match c {
-                Cmd::SetRack(next) => {
+                Cmd::SetRack(mut next) => {
+                    self.hand_over(&mut next);
                     self.previous_rack = Some(std::mem::replace(&mut self.rack, next));
                     self.rack_fade.v = 0.0;
                 }
                 Cmd::EditRackBlock(value) => self.rack.edit(value),
+                Cmd::EditSplit(n, mix) => self.rack.mix(n, mix),
                 Cmd::SetDual(next) => {
                     self.previous_dual = std::mem::replace(&mut self.dual, next);
                     self.dual_fade.v = 0.0;
@@ -359,11 +406,36 @@ impl Chain {
                         d.edit(settings, audible);
                     }
                 }
+                Cmd::SetDualIr(ir) => {
+                    let old = match &mut self.dual {
+                        Some(d) => d.set_cab(ir),
+                        None => ir,
+                    };
+                    if let Err(rtrb::PushError::Full(t)) = self.trash.push(Trash::Ir(old)) {
+                        std::mem::forget(t);
+                    }
+                }
                 Cmd::SetIr(slot, ir) => {
-                    let old = self.cabinet.replace(slot.min(3), ir);
+                    let old = self.cabinet.replace(slot.min(SLOTS - 1), ir);
                     // ring full: keep it rather than free here (leaks one IR at worst)
                     if let Err(rtrb::PushError::Full(t)) = self.trash.push(Trash::Ir(old)) {
                         std::mem::forget(t);
+                    }
+                }
+                Cmd::SetIrB(which, slot, ir) => {
+                    let old = match (which, &mut self.dual) {
+                        (0, _) => self.desk.b.replace(slot.min(SLOTS - 1), ir),
+                        (_, Some(d)) => d.set_cab_b(ir),
+                        _ => ir,
+                    };
+                    if let Err(rtrb::PushError::Full(t)) = self.trash.push(Trash::Ir(old)) {
+                        std::mem::forget(t);
+                    }
+                }
+                Cmd::SetDesk(0, desk, second, solo) => self.desk.set(desk, second, solo),
+                Cmd::SetDesk(_, desk, second, solo) => {
+                    if let Some(d) = &mut self.dual {
+                        d.set_desk(desk, second, solo);
                     }
                 }
                 Cmd::SetDi(d) => {
@@ -418,12 +490,78 @@ impl Chain {
                     }
                 }
                 Cmd::DrumsRestart => self.drums.reset(),
+                Cmd::SetStudio(s) => {
+                    if let Some(old) = self.recorder.set(s) {
+                        if let Err(rtrb::PushError::Full(t)) = self.trash.push(Trash::Studio(old)) {
+                            std::mem::forget(t);
+                        }
+                    }
+                }
+                Cmd::Listen(l) => {
+                    if let Some(old) = std::mem::replace(&mut self.listener, l) {
+                        if let Err(rtrb::PushError::Full(t)) = self.trash.push(Trash::Listener(old))
+                        {
+                            std::mem::forget(t);
+                        }
+                    }
+                }
                 Cmd::SetNam(n) => {
                     if let Some(old) = std::mem::replace(&mut self.nam, n) {
                         if let Err(rtrb::PushError::Full(t)) = self.trash.push(Trash::Nam(old)) {
                             std::mem::forget(t);
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Get ready for a rack that changes who plays the preset's effects: the fixed order or a
+    /// board. The crossfade that follows hides the jump between their states.
+    fn hand_over(&mut self, next: &mut Rack) {
+        let routed = next.board.is_some() || self.rack.board.is_some();
+        self.rack_warm = if routed { (0.02 * self.fs) as u32 } else { 0 };
+        if let Some(board) = &mut next.board {
+            let (gate, hot) = self.rack.gate().unwrap_or((&self.gate, false));
+            board.adopt_gate(gate, hot);
+        } else if self.rack.board.is_some() {
+            let p = &*self.params;
+            self.gate = match self.rack.gate() {
+                Some((g, hot)) => g.moved(!hot),
+                None => self.gate.moved(true),
+            };
+            if let Some(f) = next.fresh.as_deref_mut() {
+                std::mem::swap(&mut self.delay, &mut f.delay);
+                std::mem::swap(&mut self.delay2, &mut f.delay2);
+                std::mem::swap(&mut self.reverb, &mut f.reverb);
+                std::mem::swap(&mut self.units, &mut f.units);
+                std::mem::swap(&mut self.modu, &mut f.modu);
+                std::mem::swap(&mut self.drive, &mut f.drive);
+                std::mem::swap(&mut self.comp, &mut f.comp);
+            }
+            self.ring = [0; 3];
+            let at = |on: bool| on as u8 as f32;
+            let f = &mut self.fades;
+            for (fade, k) in [
+                (&mut f.gate, P::GateOn),
+                (&mut f.comp, P::CompOn),
+                (&mut f.drive, P::DriveOn),
+                (&mut f.modu, P::ModOn),
+                (&mut f.delay, P::DelayOn),
+                (&mut f.delay2, P::Delay2On),
+                (&mut f.reverb, P::ReverbOn),
+            ] {
+                fade.v = at(p.on(k));
+            }
+            for (i, u) in f.unit.iter_mut().enumerate() {
+                u.v = at(p.get_i(Params::fx(i, EqKey::On)) >= 0.5);
+            }
+            for (side, bank) in self.eqs.iter_mut().enumerate() {
+                for (i, e) in bank.iter_mut().enumerate() {
+                    let on = p.get_i(Params::eq(i, EqKey::On)) >= 0.5;
+                    let pre = p.get_i(Params::eq(i, EqKey::Pre)) >= 0.5;
+                    e.filter = EqSlot::new(self.fs);
+                    e.fade.v = at(on && side == pre as usize);
                 }
             }
         }
@@ -528,7 +666,12 @@ impl Chain {
         }
         let params = std::sync::Arc::clone(&self.params);
         let p = &*params;
-        let use_di = p.on(P::Source) && !self.di.is_empty();
+        self.recorder.begin(db(p.get(P::OutGainDb)));
+        // a re-amped take is treated like the source it was recorded from
+        let use_di = self
+            .recorder
+            .reamping()
+            .unwrap_or(p.on(P::Source) && !self.di.is_empty());
         let in_g = db(p.get(P::InputGainDb));
         let auto_trim = p.on(P::InputAuto);
         let out_g = if p.on(P::Mute) {
@@ -562,7 +705,7 @@ impl Chain {
         if nam_on && self.nam.as_ref().is_some_and(|n| n.full_rig()) {
             cab_on = false;
         }
-        let cab = (p.get(P::CabIr) as usize).min(3);
+        let cab = (p.get(P::CabIr) as usize).min(SLOTS - 1);
         let comp_on = p.on(P::CompOn);
         let comp_pre = p.on(P::CompPre);
         let run_comp = self.fades.comp.live(comp_on);
@@ -655,7 +798,15 @@ impl Chain {
         let run_gate = self.fades.gate.live(gate_on);
         let run_drive = self.fades.drive.live(drive_on);
         let run_cab = self.fades.cab.live(cab_on);
+        let (room_mix, room_size) = (p.get(P::RoomMix), p.get(P::RoomSize));
         self.cabinet.select(cab, run_cab);
+        self.desk.begin(cab);
+        for d in [&mut self.dual, &mut self.previous_dual]
+            .into_iter()
+            .flatten()
+        {
+            d.begin();
+        }
         let run_mod = self.fades.modu.live(mod_on);
         // knob targets; a block that is not running jumps straight to them
         let targets = [
@@ -725,12 +876,28 @@ impl Chain {
             }
         }
 
+        // a user-defined order (board.rs) is playing or fading; `poll_cmds` above is the only
+        // place that changes this
+        let routed = self.rack.board.is_some()
+            || self
+                .previous_rack
+                .as_ref()
+                .is_some_and(|r| r.board.is_some());
+        let lift = auto_trim && !use_di;
+        for rack in std::iter::once(&mut self.rack).chain(self.previous_rack.as_mut()) {
+            if let Some(b) = &mut rack.board {
+                b.prepare(p, lift);
+            }
+        }
+
         let mut in_peak = 0f32;
         let mut out_peak = 0f32;
         let (mut g_peak, mut d_peak, mut l_peak) = (0f32, 0f32, 0f32);
         let (mut pa, mut pb) = (0f32, 0f32);
         for i in 0..out_l.len() {
-            let src = if use_di {
+            let src = if let Some(s) = self.recorder.source() {
+                s
+            } else if use_di {
                 let s = self.di[self.di_pos];
                 self.di_pos += 1;
                 if self.di_pos >= self.di.len() {
@@ -752,6 +919,23 @@ impl Chain {
             if let Some(t) = self.tuner.as_mut() {
                 let _ = t.push(x);
             }
+            // the fixed order plays unless every audible rack brings its own
+            let v = self.rack_fade.v;
+            // a reorder can change level and phase a lot: ease in and out of the blend
+            let blend = v * v * (3.0 - 2.0 * v);
+            let fading = v < 1.0;
+            let legacy = !routed
+                || self.rack.board.is_none()
+                || fading
+                    && self
+                        .previous_rack
+                        .as_ref()
+                        .is_some_and(|r| r.board.is_none());
+            let run_gate = run_gate && legacy;
+            let run_comp = run_comp && legacy;
+            let run_mod = run_mod && legacy;
+            let run_drive = run_drive && legacy;
+            let raw = if lift { x * TRIM_MAKEUP } else { x };
             if run_gate {
                 self.fades.gate.next(gate_on);
                 x = self.fades.gate.mix(x, self.gate.tick(x, gate_t));
@@ -764,11 +948,11 @@ impl Chain {
                 x = self.fades.comp.mix(x, self.comp.tick(x));
             }
             for (i, e) in self.eqs[1].iter_mut().enumerate() {
-                if eq_pre & (1 << i) != 0 {
+                if legacy && eq_pre & (1 << i) != 0 {
                     x = e.tick(x);
                 }
             }
-            for (s, u) in self.units.iter_mut().enumerate() {
+            for (s, u) in self.units.iter_mut().enumerate().filter(|_| legacy) {
                 if unit_kind[s] > 0 && unit_pre[s] {
                     let f = &mut self.fades.unit[s];
                     f.next(unit_on[s]);
@@ -786,7 +970,7 @@ impl Chain {
                 // ahead of the mono amp: one side of the stereo modulation
                 self.fades.modu.next(mod_on);
                 x = self.fades.modu.mix(x, self.modu.tick(x, mt, mr, md, mm).0);
-            } else if !run_mod && mod_pre {
+            } else if legacy && !run_mod && mod_pre {
                 self.modu.feed(x);
             }
             if run_drive {
@@ -795,7 +979,17 @@ impl Chain {
                     [K_DAMT, K_DTONE, K_DLVL].map(|k| self.knobs[k].next(targets[k]));
                 x = self.fades.drive.mix(x, self.drive.tick(x, dm, da, dt, dl));
             }
-            x = if self.rack_fade.v < 1.0 {
+            let mut split = x;
+            x = if routed {
+                let dual = self.dual.is_some() || self.previous_dual.is_some();
+                let mut y = self.rack.front(x, raw, dual, midi);
+                if fading {
+                    let old = self.previous_rack.as_mut().unwrap();
+                    y = cross(old.front(x, raw, dual, midi), y, blend);
+                }
+                split = y.1;
+                y.0
+            } else if self.rack_fade.v < 1.0 {
                 let a = self.previous_rack.as_mut().unwrap().tick_pre(x);
                 let b = self.rack.tick_pre(x);
                 // advanced once per sample, at the post-amp point
@@ -803,12 +997,15 @@ impl Chain {
             } else {
                 self.rack.tick_pre(x)
             };
-            // both branches hear the same pedals
-            let split = x;
+            // both branches hear the same pedals, unless the user put some on one side only
+            if !routed {
+                split = x;
+            }
             let [bass, mid, treble, pres, res]: [f32; 5] =
                 std::array::from_fn(|k| self.knobs[K_TONE + k].next(tone[k]));
             let ag = self.amp_gain.next(gain);
             let mg = self.master.next(master);
+            self.desk.dry(x);
             x = match self.nam.as_mut().filter(|_| nam_on) {
                 // ---- NAM capture: GAIN drives it ±12 dB, VOLUME sets its level (noon = matched)
                 Some(n) => n.tick(x * (4.0 * ag - 2.0).exp2()) * n.trim * (4.0 * mg * mg),
@@ -816,10 +1013,14 @@ impl Chain {
                     .amp
                     .tick(x, voicing, ag, bass, mid, treble, pres, res, mg, sag),
             };
-            let speaker = self.cabinet.tick(x);
-            if run_cab {
-                self.fades.cab.next(cab_on);
-                x = self.fades.cab.mix(x, speaker);
+            if routed {
+                let y = self.rack.between(x, midi);
+                x = if fading {
+                    let old = self.previous_rack.as_mut().unwrap().between(x, midi);
+                    old + blend * (y - old)
+                } else {
+                    y
+                };
             }
             // whichever branch computes later sets the time; the other one waits
             let late_a = self
@@ -828,11 +1029,24 @@ impl Chain {
                 .filter(|_| nam_on)
                 .map_or(0.0, |n| n.latency())
                 + if cab_on { crate::conv::B as f32 } else { 0.0 };
+            let speaker = self.cabinet.tick(x);
+            // between left and right: the desk's panned mics and room
+            let mut side = 0.0;
+            if run_cab {
+                let (mid, apart) = self.desk.tick(x, speaker, late_a);
+                let f = self.fades.cab.next(cab_on);
+                x = self.fades.cab.mix(x, mid);
+                side = f * apart;
+            }
             let late_b = self.dual.as_ref().map_or(late_a, |d| d.latency());
             self.align_a.push(x);
+            self.align_side.push(side);
             if late_b > late_a {
                 x = self.align_a.read(late_b - late_a);
+                side = self.align_side.read(late_b - late_a);
             }
+            // what a board gets behind the cabinet; `x` goes on through the fixed order
+            let mut cab_a = x;
             // after the amp the signal runs ~20 dB above the guitar level the compressor and
             // the envelope-driven units (touch wah, slow gear, humanizer) are calibrated for:
             // they work on it scaled down into that range and hand it back
@@ -844,11 +1058,11 @@ impl Chain {
                     .mix(x, self.comp.tick(x * POST_IN) * POST_OUT);
             }
             for (i, e) in self.eqs[0].iter_mut().enumerate() {
-                if eq_post & (1 << i) != 0 {
+                if legacy && eq_post & (1 << i) != 0 {
                     x = e.tick(x);
                 }
             }
-            for (s, u) in self.units.iter_mut().enumerate() {
+            for (s, u) in self.units.iter_mut().enumerate().filter(|_| legacy) {
                 if unit_kind[s] > 0 && !unit_pre[s] {
                     let f = &mut self.fades.unit[s];
                     f.next(unit_on[s]);
@@ -860,23 +1074,117 @@ impl Chain {
                     u.feed(x * POST_IN);
                 }
             }
-            x = self.pc.mono(x, &pcv, midi);
+            if routed {
+                // one harmonizer for both orders: during a fade it hears the blend and each
+                // side gets what it added
+                let share = match (legacy, self.rack.board.is_some()) {
+                    (false, _) => 1.0,
+                    (true, true) => blend,
+                    (true, false) if fading => 1.0 - blend,
+                    _ => 0.0,
+                };
+                let dry = x + share * (cab_a - x);
+                let added = self.pc.mono(dry, &pcv, midi) - dry;
+                x += added;
+                cab_a += added;
+            } else {
+                x = self.pc.mono(x, &pcv, midi);
+            }
             let (mut l, mut r) = if run_mod && !mod_pre {
                 let f = self.fades.modu.next(mod_on);
                 let (a, b) = self.modu.tick(x, mt, mr, md, mm);
                 (x + (a - x) * f, x + (b - x) * f)
             } else {
-                if !run_mod && !mod_pre {
+                if legacy && !run_mod && !mod_pre {
                     self.modu.feed(x);
                 }
                 (x, x)
             };
-            if self.dual.is_some() || self.previous_dual.is_some() {
+            // the fixed order has mono effects behind the cabinet: the side goes round them. A
+            // preset with a desk plays through a board, which is stereo from here on.
+            (l, r) = (l + side, r - side);
+            if routed {
+                let cab_a = (cab_a + side, cab_a - side);
+                let mut y = self.rack.wide(Seg::A2, (l, r), cab_a, midi);
+                if fading {
+                    let old = self.previous_rack.as_mut().unwrap();
+                    y = cross(old.wide(Seg::A2, (l, r), cab_a, midi), y, blend);
+                }
+                (l, r) = y;
+            }
+            if routed && (self.dual.is_some() || self.previous_dual.is_some()) {
+                // B is faded before the effects behind its cabinet: there is one set of them
+                let play = |d: &mut Option<Box<Branch>>| {
+                    d.as_mut().map_or((0.0, 0.0), |d| {
+                        let extra = (late_a - d.latency()).max(0.0);
+                        d.tick(split, extra)
+                    })
+                };
+                let swapping = self.dual_fade.v < 1.0;
+                let f = if swapping {
+                    self.dual_fade.next(true)
+                } else {
+                    1.0
+                };
+                let looped = self.rack.has_loop_b()
+                    || self.previous_rack.as_ref().is_some_and(Rack::has_loop_b);
+                let b = if looped {
+                    // one set of blocks between amp B and its cabinet: they hear the amps as
+                    // one, and both cabinets hear them
+                    let new = self.dual.as_mut().map(|d| d.head(split));
+                    let old = self.previous_dual.as_mut().filter(|_| swapping);
+                    let old = old.map(|d| d.head(split));
+                    let x = match (new, old) {
+                        (Some(a), Some(b)) => b + f * (a - b),
+                        (a, b) => a.or(b).unwrap_or(0.0),
+                    };
+                    let mut y = self.rack.between_b(x, midi);
+                    if fading {
+                        let old = self.previous_rack.as_mut().unwrap().between_b(x, midi);
+                        y = old + blend * (y - old);
+                    }
+                    let cab = |d: &mut Option<Box<Branch>>| {
+                        d.as_mut().map_or((0.0, 0.0), |d| {
+                            let extra = (late_a - d.latency()).max(0.0);
+                            d.cabinet(y, extra)
+                        })
+                    };
+                    let mut b = cab(&mut self.dual);
+                    if swapping {
+                        b = cross(cab(&mut self.previous_dual), b, f);
+                    }
+                    b
+                } else {
+                    let mut b = play(&mut self.dual);
+                    if swapping {
+                        b = cross(play(&mut self.previous_dual), b, f);
+                    }
+                    b
+                };
+                let b = (b.0 + b.1, b.0 - b.1);
+                let mut y = self.rack.wide(Seg::B2, b, b, midi);
+                if fading {
+                    let old = self.previous_rack.as_mut().unwrap();
+                    y = cross(old.wide(Seg::B2, b, b, midi), y, blend);
+                }
+                let mix = |d: &mut Option<Box<Branch>>| match d {
+                    Some(d) => d.mix_wide(l, r, y),
+                    None => (l, r, 0.0, 0.0),
+                };
+                let new = mix(&mut self.dual);
+                let mut out = (new.0, new.1);
+                if swapping {
+                    let old = mix(&mut self.previous_dual);
+                    out = cross((old.0, old.1), out, f);
+                }
+                (l, r) = out;
+                (pa, pb) = (pa.max(new.2), pb.max(new.3));
+            } else if self.dual.is_some() || self.previous_dual.is_some() {
                 let side = |d: &mut Option<Box<Branch>>| match d {
                     Some(d) => {
                         let extra = (late_a - d.latency()).max(0.0);
-                        let y = d.tick(split, extra);
-                        d.mix(l, r, y)
+                        let (m, s) = d.tick(split, extra);
+                        d.mix_wide(l, r, (m + s, m - s))
                     }
                     None => (l, r, 0.0, 0.0),
                 };
@@ -891,9 +1199,10 @@ impl Chain {
                 (l, r) = (nl, nr);
                 (pa, pb) = (pa.max(new.2), pb.max(new.3));
             }
+            let merged = (l, r);
             // delays and reverb: the input fades with the switch, the tail rings on (trails);
             // DIRECT applies only while the block is on
-            if run_d1 {
+            if run_d1 && legacy {
                 let f = self.fades.delay.next(delay_on);
                 let (wet, dir) = (self.knobs[K_D1].next(d1.2), self.knobs[K_D1 + 1].next(d1.3));
                 let (a, b) = self
@@ -903,7 +1212,7 @@ impl Chain {
                 let g = 1.0 + (dir - 1.0) * f;
                 (l, r) = (l * g + a, r * g + b);
             }
-            if run_d2 {
+            if run_d2 && legacy {
                 let f = self.fades.delay2.next(delay2_on);
                 let (wet, dir) = (self.knobs[K_D2].next(d2.2), self.knobs[K_D2 + 1].next(d2.3));
                 let (a, b) = self
@@ -913,7 +1222,7 @@ impl Chain {
                 let g = 1.0 + (dir - 1.0) * f;
                 (l, r) = (l * g + a, r * g + b);
             }
-            if run_rv {
+            if run_rv && legacy {
                 let f = self.fades.reverb.next(rev_on);
                 let (wet, dir) = (
                     self.knobs[K_RV].next(rwet0),
@@ -924,7 +1233,19 @@ impl Chain {
                 let g = 1.0 + (dir - 1.0) * f;
                 (l, r) = (l * g + a, r * g + b);
             }
-            if self.rack_fade.v < 1.0 {
+            if routed {
+                let mut y = self.rack.finish(l, r, merged, midi);
+                if fading {
+                    let old = self.previous_rack.as_mut().unwrap();
+                    y = cross(old.finish(l, r, merged, midi), y, blend);
+                    if self.rack_warm > 0 {
+                        self.rack_warm -= 1;
+                    } else {
+                        self.rack_fade.next(true);
+                    }
+                }
+                (l, r) = y;
+            } else if self.rack_fade.v < 1.0 {
                 let (a, b) = self.previous_rack.as_mut().unwrap().tick(l, r);
                 let (x, y) = self.rack.tick(l, r);
                 let f = self.rack_fade.next(true);
@@ -933,6 +1254,8 @@ impl Chain {
                 (l, r) = self.rack.tick(l, r);
             }
             (l, r) = self.pc.stereo(l, r, &pcv);
+            // the room hears the finished guitar, not the drums or the loop
+            (l, r) = self.room.tick(l, r, room_mix, room_size);
             // a feedback block that went non-finite would otherwise ring NaN/inf for ever:
             // wipe the recirculating state and drop this sample
             if !(l.is_finite() && r.is_finite()) {
@@ -982,6 +1305,10 @@ impl Chain {
                 pl += a;
                 pr += b;
             }
+            let (tl, tr) = self.recorder.frame(l, r, src, use_di);
+            if let Some(x) = &self.listener {
+                x.push(0.5 * (l + r));
+            }
             let og = self.out_gain.next(out_g) * self.fade;
             self.fade = (self.fade + self.fade_step).min(1.0);
             let gg = self.gtr_fader.next(glev) * og;
@@ -991,11 +1318,9 @@ impl Chain {
             g_peak = g_peak.max(gl.abs()).max(gr.abs());
             l_peak = l_peak.max(ll.abs()).max(lr.abs());
             d_peak = d_peak.max(xl.abs()).max(xr.abs());
-            l = gl + ll + xl;
-            r = gr + lr + xr;
-            if lim_on {
-                (l, r) = self.limiter.tick(l, r);
-            }
+            l = gl + ll + xl + tl * og;
+            r = gr + lr + xr + tr * og;
+            (l, r) = self.limiter.tick(l, r, lim_on);
             out_peak = out_peak.max(l.abs()).max(r.abs());
             out_l[i] = l.clamp(-1.0, 1.0);
             out_r[i] = r.clamp(-1.0, 1.0);
@@ -1015,6 +1340,12 @@ impl Chain {
                 ring.saturating_sub(out_l.len())
             };
         }
+        for rack in std::iter::once(&mut self.rack).chain(self.previous_rack.as_mut()) {
+            if let Some(b) = &mut rack.board {
+                b.finish(out_l.len());
+            }
+        }
+        self.recorder.end();
         self.meters
             .loop_state
             .store(self.looper.state as u32, Ordering::Relaxed);
@@ -1047,6 +1378,15 @@ impl Chain {
         Meters::raise(&self.meters.out_peak, out_peak);
         Meters::raise(&self.meters.a_peak, pa);
         Meters::raise(&self.meters.b_peak, pb);
+        let desks = [
+            Some(&self.desk.peaks),
+            self.dual.as_ref().map(|d| d.desk_peaks()),
+        ];
+        for (out, peaks) in self.meters.desk.iter().zip(desks) {
+            for (m, p) in out.iter().zip(peaks.into_iter().flatten()) {
+                Meters::raise(m, *p);
+            }
+        }
         if in_peak >= 0.99 {
             self.meters
                 .in_clip
@@ -1058,6 +1398,11 @@ impl Chain {
                 .store(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
+}
+
+#[inline]
+fn cross(a: (f32, f32), b: (f32, f32), f: f32) -> (f32, f32) {
+    (a.0 + f * (b.0 - a.0), a.1 + f * (b.1 - a.1))
 }
 
 /// Render `seconds` of the chain offline (DI source forced on): interleaved stereo.

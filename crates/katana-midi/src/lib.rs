@@ -4,7 +4,9 @@
 //! a callback. Incoming MIDI arrives on the same channel as commands, so the thread sleeps
 //! in `recv()` when idle — no polling, no timers.
 
+mod controller;
 mod dump;
+pub use controller::Controllers;
 pub use dump::sysex_dump;
 
 use katana_core::patch::Patch;
@@ -69,6 +71,8 @@ pub enum Event {
         verified: bool,
     },
     Error(String),
+    /// A MIDI port appeared or vanished (amp or controller).
+    PortsChanged,
 }
 
 enum Msg {
@@ -285,6 +289,7 @@ impl Actor {
         match c {
             Cmd::Connect => self.connect(false),
             Cmd::Hotplug => {
+                (self.emit)(Event::PortsChanged);
                 // Re-scan: picks up a freshly plugged amp, notices a vanished one. Quiet when
                 // some other MIDI device came or went and nothing changed for us.
                 let was = self.conn.is_some();

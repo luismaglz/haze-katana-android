@@ -511,6 +511,15 @@ impl PcFxUi {
     }
 }
 
+pub fn title(card: usize) -> Option<&'static str> {
+    CARDS.get(card).map(|c| c.title)
+}
+
+/// The switch of a card as it is now.
+pub fn is_on(d: &Params, card: usize) -> bool {
+    CARDS.get(card).is_some_and(|c| d.on(c.on))
+}
+
 /// Card switch / latch pressed. Returns whether the change is worth saving.
 pub fn toggle(d: &Params, card: usize) -> bool {
     let Some(c) = CARDS.get(card) else {

@@ -36,10 +36,18 @@ pub fn list(root: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// What a cabinet can be loaded with: the files, then the stock cabinets, which are paths that
+/// `haze_dsp::conv::load_wav` knows but no files.
+pub fn cabs(root: &Path) -> Vec<PathBuf> {
+    let stock = 0..haze_dsp::stock::CABINETS.len();
+    let stock = stock.map(|i| dir(root).join(haze_dsp::stock::file_name(i)));
+    list(root).into_iter().chain(stock).collect()
+}
+
 pub fn label(p: &Path) -> String {
-    p.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    let name = p.file_stem().map(|s| s.to_string_lossy());
+    let name = name.unwrap_or_default();
+    name.strip_prefix("haze:").unwrap_or(&name).to_string()
 }
 
 /// Files with extension `ext` in `dir`, sorted by name (case-insensitive).

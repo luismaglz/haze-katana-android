@@ -1,9 +1,10 @@
 import { T } from "theme.slint";
-import { Btn, Label } from "widgets.slint";
+import { Btn, Label, Toggle } from "widgets.slint";
 import { Slot } from "types.slint";
 import { NavItem } from "library.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Menu } from "parts.slint";
+import { Slider } from "page-studio.slint";
 
 /// Modal scrim + centred card; a click on the scrim cancels.
 export component Modal inherits Rectangle {
@@ -125,7 +126,7 @@ export component ConfirmWrite inherits Modal {
     }
 }
 
-/// Import from BOSS Tone Studio or a .tsl path.
+/// Import from BOSS Tone Studio or a .haze or .tsl path.
 export component ImportDialog inherits Modal {
     in property <string> hint;
     in property <string> title: "Import presets";
@@ -155,7 +156,7 @@ export component ImportDialog inherits Modal {
             text: "Import from BOSS Tone Studio (Windows)";
             clicked => { root.import-windows(); }
         }
-        if root.windows: Label { text: "or a .tsl file / folder"; }
+        if root.windows: Label { text: "or a .haze / .tsl file, or a folder of them"; }
         HorizontalLayout {
             spacing: 8px;
             Rectangle {
@@ -178,6 +179,86 @@ export component ImportDialog inherits Modal {
                 text: "Import";
                 clicked => { root.import-path(path-in.text); }
             }
+        }
+    }
+}
+
+/// Tone Match: the recording to go by, and the curve the preset has.
+export component MatchDialog inherits Modal {
+    in property <string> name;
+    in property <bool> on;
+    in property <int> amount;
+    in property <int> progress;
+    /// choose the cabinet as well
+    in property <bool> cab;
+    callback start(string);
+    callback action(string, string);
+    card-w: 620px;
+    card-h: root.on ? 340px : 264px;
+    VerticalLayout {
+        padding: 24px;
+        spacing: 12px;
+        DialogHeader { title: "Tone Match"; dismissed => { root.dismissed(); } }
+        Text {
+            text: "Path to a .wav of the guitar you are after, best without bass, drums and voice. Haze then listens to your preset for 10 seconds: play the same part, or let the DI play. It matches the balance of the spectrum. Gain, touch and effects stay as you set them.";
+            wrap: word-wrap;
+            color: T.text-2;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 36px;
+                border-radius: T.r;
+                background: T.bg;
+                border-width: 1px;
+                border-color: path-in.has-focus ? T.accent-lo : T.line;
+                path-in := TextInput {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    color: T.text;
+                    single-line: true;
+                    vertical-alignment: center;
+                    accepted => { root.start(self.text); }
+                }
+            }
+            if root.progress < 0: Btn {
+                primary: true;
+                text: root.on ? "Match again" : "Match";
+                enabled: path-in.text != "";
+                clicked => { root.start(path-in.text); }
+            }
+            if root.progress >= 0: Btn { text: "Stop listening"; clicked => { root.action("cancel", ""); } }
+        }
+        HorizontalLayout {
+            height: 36px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Toggle { on: root.cab; toggled => { root.action("cab", ""); } }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: "Choose the cabinet too: every cabinet IR in your library, alone and in pairs, and where the microphones stand. Off: only the curve.";
+                wrap: word-wrap;
+                font-size: 12px;
+                color: T.text-2;
+                vertical-alignment: center;
+            }
+        }
+        if root.on: Label { text: "Matched to " + root.name; }
+        if root.on: HorizontalLayout {
+            spacing: 12px;
+            Slider {
+                horizontal-stretch: 1;
+                minimum: 0;
+                maximum: 100;
+                home: 100;
+                value: root.amount;
+                changed-to(v) => { root.action("amount", v); }
+            }
+            Text { width: 48px; text: root.amount + " %"; color: T.text; horizontal-alignment: right; vertical-alignment: center; }
+            Btn { compact: true; danger: true; text: "Remove"; clicked => { root.action("off", ""); } }
         }
     }
 }
@@ -306,7 +387,7 @@ component KeyCap inherits Rectangle {
 
 /// Every keyboard shortcut and mouse gesture on one card (F1 / ? button).
 export component KeysDialog inherits Modal {
-    card-w: min(820px, root.width - 32px);
+    card-w: min(1180px, root.width - 32px);
     card-h: min(574px, root.height - 32px);
     in property <string> mod-key: "Ctrl";
     in property <string> alt-key: "Alt";
@@ -341,7 +422,14 @@ export component KeysDialog inherits Modal {
                          { k: ["Drag", "↔"], d: "Pedal: move it in the chain" }, { k: ["← →"], d: "Live view: previous / next" },
                          { k: ["Dbl-click"], d: "Card or song: open on the Rig" },
                          { k: ["←", "→"], d: "Rig: pick a block" }, { k: [root.alt-key, "← →"], d: "Rig: move the block" }, { k: ["Enter"], d: "Rig: bypass the block" },
-                         { k: ["1·2·3", "↑ ↓"], d: "Rig: pick a knob, turn it" }]
+                         { k: ["1·2·3", "↑ ↓"], d: "Rig: pick a knob, turn it" }],
+                        [{ k: ["←", "→"], d: "Pick a piece of the chain" }, { k: [root.alt-key, "← →"], d: "Move it" },
+                         { k: ["Enter"], d: "Bypass / switch on" }, { k: ["Dbl-click"], d: "Piece on the strip: bypass / switch on" },
+                         { k: ["Delete"], d: "Take it off the chain" }, { k: [root.mod-key, "D"], d: "Duplicate a rack effect" },
+                         { k: ["Esc"], d: "Put down, close the gear" }],
+                        [{ k: ["Space"], d: "Looper: record / play / overdub" }, { k: ["S"], d: "Looper: stop / play" }, { k: ["U"], d: "Looper: undo the layer" },
+                         { k: ["1·2·3"], d: "Looper: pick a track" }, { k: ["D"], d: "Drums on / off" }, { k: ["M"], d: "Metronome on / off" },
+                         { k: ["T"], d: "Tap tempo" }, { k: ["↑", "↓"], d: "Tempo ±1, with Shift ±5" }, { k: ["←", "→"], d: "Previous / next groove" }]
                     ]: Rectangle {
                         preferred-width: 0px;
                         horizontal-stretch: 1;
@@ -355,7 +443,7 @@ export component KeysDialog inherits Modal {
                             spacing: 4px;
                             Label {
                                 height: 24px;
-                                text: i == 0 ? "App & editor" : "Pedals & navigation";
+                                text: i == 0 ? "App & editor" : i == 1 ? "Pedals & navigation" : i == 2 ? "PC mode" : "Practice";
                                 color: T.accent;
                                 vertical-alignment: center;
                             }
@@ -539,6 +627,7 @@ export component T3kKeyDialog inherits Modal {
 /// Leaving a preset (or the app) with edits that are not in the library.
 export component UnsavedDialog inherits Modal {
     in property <string> name;
+    in property <bool> takes;
     callback choice(int);
     card-w: 500px;
     card-h: 200px;
@@ -555,7 +644,7 @@ export component UnsavedDialog inherits Modal {
             padding: 24px;
             spacing: 12px;
             Text {
-                text: "Unsaved changes in “" + root.name + "”";
+                text: root.takes ? "Recordings not saved" : "Unsaved changes in “" + root.name + "”";
                 font-family: T.display;
                 font-size: 20px;
                 font-weight: 700;
@@ -563,7 +652,9 @@ export component UnsavedDialog inherits Modal {
                 overflow: elide;
             }
             Text {
-                text: "Save them to the library first, or discard them and carry on. The amp keeps playing the edited sound until something else is loaded.";
+                text: root.takes
+                    ? "Not every take is on disk: the last save failed or an export is still running. Export them to another place first (the window stays open), or quit anyway."
+                    : "Save them to the library first, or discard them and carry on. The amp keeps playing the edited sound until something else is loaded.";
                 wrap: word-wrap;
                 color: T.text-2;
                 vertical-stretch: 1;
@@ -577,12 +668,12 @@ export component UnsavedDialog inherits Modal {
                 }
                 Btn {
                     danger: true;
-                    text: "Discard";
+                    text: root.takes ? "Quit anyway" : "Discard";
                     clicked => { root.choice(1); }
                 }
                 Btn {
                     primary: true;
-                    text: "Save";
+                    text: root.takes ? "Export" : "Save";
                     clicked => { root.choice(0); }
                 }
             }

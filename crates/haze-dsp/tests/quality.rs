@@ -147,7 +147,8 @@ fn switching_blocks_does_not_click() {
 
 #[test]
 fn switching_level_neutral_blocks_keeps_the_level() {
-    // DI riff through the default crunch rig: blocks voiced for unity stay within 1 dB
+    // DI riff through the default crunch rig: blocks voiced for unity stay within 1 dB,
+    // the compressor within 1.5: the crunch voicing hears that its input got quieter
     let base = || {
         let p = std::sync::Arc::new(Params::default());
         p.set(P::Source, 1.0);
@@ -176,7 +177,8 @@ fn switching_level_neutral_blocks_keeps_the_level() {
         let p = base();
         f(&p);
         let d = db(level(p) / off);
-        assert!(d.abs() < 1.0, "{name}: {d:+.1} dB on switching it on");
+        let limit = if name == "compressor" { 1.5 } else { 1.0 };
+        assert!(d.abs() < limit, "{name}: {d:+.1} dB on switching it on");
     }
 }
 
@@ -481,16 +483,22 @@ fn replacing_a_live_ir_mid_fade_keeps_the_waveform_continuous() {
 #[test]
 fn limiter_holds_gain_between_guitar_peaks() {
     for fs in [44100, 48000, 96000] {
+        let ceiling = haze_dsp::blocks::Limiter::CEILING;
+        let late = haze_dsp::blocks::limiter_latency(fs as f32);
         let mut lim = haze_dsp::blocks::Limiter::new(fs as f32);
         for i in 0..fs {
             let x = 4.0 * (std::f32::consts::TAU * 82.0 * i as f32 / fs as f32).cos();
-            let (l, r) = lim.tick(x, 0.5);
-            assert!(l.abs() <= 0.966001);
-            assert!((r - 0.5 * 0.966 / 4.0).abs() < 0.0001);
+            let (l, r) = lim.tick(x, 0.5, true);
+            assert!(l.abs() <= ceiling * 1.00001);
+            // the wave starts at its top: that edge is a higher peak of its own
+            if i > fs / 2 {
+                assert!((r - 0.5 * ceiling / 4.0).abs() < 0.0001);
+            }
         }
         for _ in 0..fs {
-            lim.tick(0.0, 0.0);
+            lim.tick(0.0, 0.0, true);
         }
-        assert!(lim.tick(0.5, 0.0).0 > 0.499);
+        let out = (0..=late).map(|_| lim.tick(0.5, 0.0, true).0).last();
+        assert!(out.unwrap() > 0.499);
     }
 }

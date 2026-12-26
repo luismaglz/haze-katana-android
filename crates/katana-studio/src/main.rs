@@ -1,7 +1,7 @@
 //! Katana Studio — tone librarian & editor for BOSS KATANA MkII.
 //!
 //! `haze`                             GUI
-//! `haze import <path>`      import .tsl file, folder of .tsl, or BTS `pref` dir
+//! `haze import <path>`      import a .haze or .tsl file, or a BTS `pref` dir
 //! `haze import-windows`     find BOSS Tone Studio on mounted Windows partitions and import
 //! `haze list`               print the library
 //! `haze dump <tone>`        every parameter as BLOCK.PRM=value
@@ -23,19 +23,23 @@
 // Windows: a GUI exe opens no console window; CLI subcommands attach to the caller's console.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod amp_look;
 mod app;
 mod bench;
 mod check;
 mod eqcurve;
 mod history;
 mod irlib;
+mod midi_map;
 mod neck;
 mod panel;
 mod pcfx;
+mod photo;
 mod practice;
 mod reentry;
 mod snapshot;
 mod t3k;
+mod takes;
 mod telemetry;
 mod templates;
 mod tone_cli;
@@ -74,7 +78,7 @@ fn main() {
         std::process::exit(tone_cli::run(&root, &args[1..]));
     }
     if matches!(args.as_slice(), [arg] if matches!(arg.as_str(), "--help" | "-h" | "help")) {
-        println!("Haze — BOSS KATANA tone editor\n\n  haze                  Open the editor\n  haze tone --help      Create and inspect tones\n  haze list             List library tones\n  haze import PATH      Import a TSL file or directory\n  haze dump NAME        Show raw tone parameters\n  haze probe            Check the amp connection");
+        println!("Haze — BOSS KATANA tone editor\n\n  haze                  Open the editor\n  haze tone --help      Create and inspect tones\n  haze list             List library tones\n  haze import PATH      Import a .haze or .tsl file, or a Tone Studio folder\n  haze dump NAME        Show raw tone parameters\n  haze probe            Check the amp connection");
         return;
     }
     let mut lib = match Library::open(&root) {
@@ -87,11 +91,21 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("import") => {
             let Some(p) = args.get(1) else {
-                return eprintln!("użycie: haze import <plik.tsl|folder>");
+                return eprintln!("użycie: haze import <plik.haze|plik.tsl|folder>");
             };
             let p = std::path::Path::new(p);
             let r = if p.join("ID_LIST").exists() {
                 lib.import_bts_pref_dir(p)
+            } else if p
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("haze"))
+            {
+                lib.import_haze_file(p).map(|(r, assets)| {
+                    for name in app::missing_assets(lib.root(), &assets) {
+                        eprintln!("brakuje pliku: {name}");
+                    }
+                    r
+                })
             } else {
                 lib.import_tsl_file(p)
             };

@@ -561,6 +561,15 @@ impl Panel {
         out
     }
 
+    /// How many knobs the block really has with the type it is set to.
+    pub fn knob_count(&self, d: &NodeDef, patch: &Patch) -> usize {
+        let all = self.section_params(&self.sections(d, patch)[0], patch);
+        let numeric = |r: &&ParamRef| {
+            r.param.labels.is_empty() && r.param.max - r.param.min >= 10 && r.param.name != "SW"
+        };
+        all.iter().filter(numeric).count()
+    }
+
     pub fn node(&self, n: Node) -> &NodeDef {
         self.nodes.iter().find(|d| d.node == n).expect("node def")
     }

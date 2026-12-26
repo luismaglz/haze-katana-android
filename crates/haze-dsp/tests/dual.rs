@@ -1,3 +1,7 @@
+mod common;
+
+use common::{clean_params, run, BLOCK};
+use haze_dsp::di::builtin_riff;
 use haze_dsp::dual::{Branch, Settings};
 use haze_dsp::{Chain, Cmd, Meters, Params, P};
 use std::sync::Arc;
@@ -99,4 +103,56 @@ fn both_branch_meters_move() {
     render_metered(Some(Settings::default()), &meters);
     assert!(Meters::take_peak(&meters.a_peak) > 0.01);
     assert!(Meters::take_peak(&meters.b_peak) > 0.01);
+}
+
+/// Amp B's cabinet has mics of its own: a moved mic changes side B only, and a swap of the
+/// response while playing neither clicks nor touches side A.
+#[test]
+fn the_mics_of_cabinet_b_change_side_b_only() {
+    use haze_dsp::conv::{CabMix, CabShape, MicPos};
+    let riff = &builtin_riff(FS)[..48000];
+    let p = clean_params();
+    p.set(P::CabOn, 1.0);
+    let settings = Settings {
+        a_pan: -100,
+        b_pan: 100,
+        ..Default::default()
+    };
+    let moved = CabShape {
+        mics: [MicPos::at(90, 30), MicPos::default()],
+        ..Default::default()
+    };
+    let two = CabShape {
+        second: Some((CabMix::default(), None)),
+        mics: [MicPos::default(), MicPos::at(80, 20)],
+        ..Default::default()
+    };
+    let render = |shape: &CabShape, later: Option<&CabShape>| {
+        let (mut c, mut h) = Chain::new(FS, p.clone(), Arc::new(Meters::default()), None);
+        let b = Branch::shaped(FS, settings, [true; 2], None, None, shape);
+        assert!(h.cmds.push(Cmd::SetDual(Some(Box::new(b)))).is_ok());
+        run(&mut c, riff, |i| {
+            if let (100, Some(s)) = (i, later) {
+                let ir = Branch::response(FS, &settings, false, None, s).unwrap().0;
+                assert!(h.cmds.push(Cmd::SetDualIr(Box::new(ir))).is_ok());
+            }
+        })
+    };
+    let plain = render(&CabShape::default(), None);
+    for shape in [&moved, &two] {
+        let other = render(shape, None);
+        assert_eq!(other.0, plain.0, "amp A keeps its mics");
+        let d: Vec<f32> = other.1.iter().zip(&plain.1).map(|(a, b)| a - b).collect();
+        assert!(rms(&d) > 0.03 * rms(&plain.1), "B's mics are heard");
+        let live = render(&CabShape::default(), Some(shape));
+        assert_eq!(live.0, plain.0);
+        assert_eq!(live.1[..100 * BLOCK], plain.1[..100 * BLOCK]);
+        assert!(
+            live.1[40000..]
+                .iter()
+                .zip(&other.1[40000..])
+                .all(|(a, b)| (a - b).abs() < 1e-4),
+            "the live swap ends where a fresh branch is"
+        );
+    }
 }

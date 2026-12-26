@@ -1,7 +1,8 @@
 //! The effect blocks. Each owns its state, preallocated in `new(fs)`; `process` never allocates.
 
+use crate::amps::{amp, Clip, AMPS};
 use crate::filters::{db, flush, lncosh, Adaa, Biquad, DelayLine, Oversampler4};
-use crate::tonestack::{StackParts, ToneStack, BASSMAN, FENDER_BF, MARSHALL, MODERN};
+use crate::tonestack::ToneStack;
 use std::f32::consts::{PI, TAU};
 
 // ------------------------------------------------------------------ noise gate
@@ -20,6 +21,7 @@ use std::f32::consts::{PI, TAU};
 ///
 /// A patch threshold assumes the Katana's input, where a guitar peaks near −12 dBFS; it moves
 /// down by however much quieter this interface hears the guitar (`peak`, up to 30 dB).
+#[derive(Clone)]
 pub struct Gate {
     env: f32,
     gain: f32,
@@ -79,6 +81,22 @@ impl Gate {
             peak: 0.0,
             peak_rel: 1.0 - (-1.0 / (20.0 * fs)).exp(),
         }
+    }
+
+    /// This gate for another place in the chain, without the start-up hold (it would mute the
+    /// guitar for a quarter of a second). `learned`: the signal there has the same level, so the
+    /// noise floor and playing level still apply.
+    pub(crate) fn moved(&self, learned: bool) -> Gate {
+        let mut g = self.clone();
+        g.warm = 0;
+        if !learned {
+            g.mins = [f32::MAX; FLOOR_BLOCKS];
+            g.cur_min = f32::MAX;
+            g.count = 0;
+            g.floor = f32::MAX;
+            g.peak = 0.0;
+        }
+        g
     }
 
     /// Noise floor: smallest envelope seen over the last FLOOR_BLOCKS half-second blocks,
@@ -554,19 +572,25 @@ impl Drive {
 
 // ------------------------------------------------------------------ amp
 
-pub const VOICINGS: [&str; 7] = [
-    "Acoustic",
-    "Clean",
-    "Pushed",
-    "Crunch",
-    "Lead",
-    "Brown",
-    "Modern Metal",
-];
+/// Names of [`AMPS`], in their order.
+pub const VOICINGS: [&str; AMPS.len()] = {
+    let mut names = [""; AMPS.len()];
+    let mut i = 0;
+    while i < names.len() {
+        names[i] = AMPS[i].name;
+        i += 1;
+    }
+    names
+};
+
+/// Supply sag that suits a voicing: the high gain ones give way more.
+pub fn sag_of(voicing: i32) -> f32 {
+    amp(voicing).sag()
+}
 
 /// Preamp (1–2 oversampled triode-like stages), the voicing's passive TMB tone stack
-/// (Fender / Bassman / Marshall / modern, see `tonestack`), power amp with sag compression,
-/// presence and resonance shelving. The acoustic voicing keeps gentle shelving EQ.
+/// (see `tonestack`), power amp with sag compression, presence and resonance shelving. The
+/// acoustic voicings keep gentle shelving EQ. What the voicings are made of: `amps`.
 pub struct Amp {
     fs: f32,
     os1: Oversampler4,
@@ -575,10 +599,19 @@ pub struct Amp {
     os3: Oversampler4,
     hp_in: Biquad,
     voice: Biquad,
+    /// coupling between the preamp stages
+    couple: Biquad,
     inter: Biquad,
+    /// rectified drive of the first stage: its grid bias follows
+    grid_env: f32,
+    /// output of both stages at rest (their bias offset)
+    rest: (f32, f32),
+    grid_a: f32,
+    grid_r: f32,
     bass: Biquad,
     mid: Biquad,
     treble: Biquad,
+    contour: Biquad,
     stack: ToneStack,
     /// voicing whose noon level `makeup` was measured for
     stack_v: i32,
@@ -602,11 +635,10 @@ pub struct Amp {
     lev_n: u32,
 }
 
-/// Clean leveller threshold (input peak, dBFS) and ratio per voicing (0 = off). The low-gain
-/// voicings are linear, so a guitar played 6 dB softer came out 6 dB down while the saturated
-/// ones barely moved; 2:1 above the threshold halves that, like a clean amp pushed at volume.
+/// Clean leveller threshold (input peak, dBFS). The low-gain voicings are linear, so a guitar
+/// played 6 dB softer came out 6 dB down while the saturated ones barely moved; 2:1 above the
+/// threshold (`AmpModel::level_ratio`) halves that, like a clean amp pushed at volume.
 const LEV_T: f32 = -26.0;
-const LEV_RATIO: [f32; 7] = [2.0, 2.0, 1.6, 0.0, 0.0, 0.0, 0.0];
 
 impl Amp {
     pub fn new(fs: f32) -> Self {
@@ -617,10 +649,16 @@ impl Amp {
             os3: Oversampler4::new(fs),
             hp_in: Biquad::new(),
             voice: Biquad::new(),
+            couple: Biquad::new(),
             inter: Biquad::new(),
+            grid_env: 0.0,
+            rest: (0.0, 0.0),
+            grid_a: 1.0 - (-1.0 / (0.005 * fs)).exp(),
+            grid_r: 1.0 - (-1.0 / (0.06 * fs)).exp(),
             bass: Biquad::new(),
             mid: Biquad::new(),
             treble: Biquad::new(),
+            contour: Biquad::new(),
             stack: ToneStack::default(),
             stack_v: -1,
             makeup: 1.0,
@@ -656,24 +694,30 @@ impl Amp {
         }
         self.key = key;
         let fs = self.fs;
-        let (hp, vf, vq, vdb) = match v {
-            0 => (40.0, 3000.0, 0.5, 4.0),
-            1 => (70.0, 2000.0, 0.6, 2.0),
-            2 => (90.0, 1200.0, 0.7, 3.0),
-            3 => (110.0, 900.0, 0.8, 4.0),
-            4 => (140.0, 1400.0, 0.9, 5.0),
-            5 => (120.0, 700.0, 0.7, 6.0),
-            _ => (180.0, 1800.0, 1.0, 7.0),
+        let model = amp(v);
+        let voice = &model.voice;
+        self.rest = match model.clip {
+            Clip::Tube => (voice.bias.tanh(), (0.5 * voice.bias).tanh()),
+            c => (
+                c.shape(voice.bias as f64) as f32,
+                c.shape(0.5 * voice.bias as f64) as f32,
+            ),
         };
-        self.hp_in.highpass(hp, 0.707, fs);
+        self.hp_in.highpass(voice.hp, 0.707, fs);
+        let (vf, vq, vdb) = voice.peak;
         self.voice.peak(vf, vq, vdb, fs);
-        self.inter
-            .lowpass(if v >= 4 { 6500.0 } else { 9000.0 }, 0.707, fs);
-        let mid_f = if v >= 5 { 650.0 } else { 500.0 };
+        if voice.g2.is_some() {
+            self.couple.highpass(voice.inter.0, 0.707, fs);
+        }
+        if voice.inter.1 > 0.0 {
+            self.inter.lowpass(voice.inter.1, 0.707, fs);
+        }
         self.bass.low_shelf(120.0, (bass - 0.5) * 24.0, fs);
-        self.mid.peak(mid_f, 0.7, (mid - 0.5) * 20.0, fs);
+        self.mid.peak(500.0, 0.7, (mid - 0.5) * 20.0, fs);
+        let (f, q, gain) = voice.contour;
+        self.contour.peak(f, q, gain, fs);
         self.treble.high_shelf(2800.0, (treble - 0.5) * 24.0, fs);
-        if let Some(parts) = stack_parts(v) {
+        if let Some(parts) = model.stack {
             if self.stack_v != v {
                 // the passive stack loses 10–20 dB; bring its noon setting back to unity over
                 // the guitar's core range so switching voicings keeps the level
@@ -692,8 +736,10 @@ impl Amp {
             self.stack.design(&parts, treble, bass, mid, fs);
             self.stack.makeup = self.makeup;
         }
-        self.presence.high_shelf(4500.0, (pres - 0.5) * 16.0, fs);
-        self.resonance.peak(95.0, 1.2, (res - 0.5) * 14.0, fs);
+        self.presence
+            .high_shelf(4500.0, (pres - 0.5) * 16.0 + voice.high, fs);
+        self.resonance
+            .peak(95.0, 1.2, (res - 0.5) * 14.0 + voice.low, fs);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -717,54 +763,48 @@ impl Amp {
         if v as f32 != self.key[0] || self.cfg_n % 16 == 0 {
             self.configure(v, bass, mid, treble, pres, res);
         }
-        let (g_lo, g_hi, two_stage, bias) = match v {
-            0 => (0.0, 12.0, false, 0.0),
-            1 => (0.0, 22.0, false, 0.05),
-            2 => (8.0, 30.0, false, 0.1),
-            3 => (12.0, 38.0, true, 0.15),
-            4 => (16.0, 46.0, true, 0.2),
-            5 => (20.0, 50.0, true, 0.25),
-            _ => (24.0, 56.0, true, 0.2),
-        };
-        let g = db(g_lo + (g_hi - g_lo) * gain);
-        let x = self.level(x, LEV_RATIO[v.clamp(0, 6) as usize]);
-        let u = self.voice.tick(self.hp_in.tick(x)) * g;
-        // triode: asymmetric soft clip with grid bias
-        let (b1, b2): (f64, f64) = (bias, bias * 0.5);
-        let (t1, t2) = (b1.tanh(), b2.tanh());
+        let model = amp(v);
+        let (voice, clip) = (&model.voice, model.clip);
+        let knob = |(lo, hi): (f32, f32)| db(lo + (hi - lo) * gain);
+        let x = self.level(x, model.level_ratio());
+        let u = self.voice.tick(self.hp_in.tick(x)) * knob(voice.g1);
+        // triode: soft clip around a grid bias that grid current pushes further off centre
+        // the harder the stage is driven. The offset leaves through the coupling capacitors
+        let d = u.abs() - self.grid_env;
+        self.grid_env = flush(self.grid_env + d * if d > 0.0 { self.grid_a } else { self.grid_r });
+        // added inside the oversampler, which would ring on it when a fresh amp starts
+        let b1 = (voice.bias + voice.shift * self.grid_env) as f64;
+        let b2 = 0.5 * voice.bias as f64;
         let [a1, a2, a3] = &mut self.adaa;
-        let mut y = self.os1.process(u, |s| {
-            a1.process(s, |s| (s + b1).tanh() - t1, |s| lncosh(s + b1) - t1 * s)
-        });
-        if two_stage {
-            let s2 = self.inter.tick(y) * db(6.0 + gain * 14.0);
-            y = self.os2.process(s2, |s| {
-                a2.process(
-                    s,
-                    |s| (s * 1.2 + b2).tanh() - t2,
-                    |s| lncosh(s * 1.2 + b2) / 1.2 - t2 * s,
-                )
-            });
+        // the resting offset is taken off here: a fresh amp must not thump
+        let shape = |a: &mut Adaa, s: f32, b: f64| {
+            a.process((s as f64 + b) as f32, |x| clip.shape(x), |x| clip.area(x))
+        };
+        let mut y = self.os1.process(u, |s| shape(a1, s, b1)) - self.rest.0;
+        if let Some(g2) = voice.g2 {
+            let s2 = self.inter.tick(self.couple.tick(y)) * knob(g2);
+            y = self.os2.process(s2 * 1.2, |s| shape(a2, s, b2)) - self.rest.1;
+        } else if voice.inter.1 > 0.0 {
+            y = self.inter.tick(y);
         }
         // tone stack
-        y = if v == 0 {
-            self.treble.tick(self.mid.tick(self.bass.tick(y)))
-        } else {
+        y = if model.stack.is_some() {
             self.stack.tick(y)
+        } else {
+            self.treble.tick(self.mid.tick(self.bass.tick(y)))
         };
+        if voice.contour.2 != 0.0 || model.stack.is_some() {
+            y = self.contour.tick(y);
+        }
         // power amp with supply sag
         self.sag_env += (y.abs() - self.sag_env) * self.sag_k;
         let sag_gain = 1.0 / (1.0 + sag * self.sag_env * 3.0);
-        let p = y * db(-6.0 + master * 22.0) * sag_gain;
+        let p = y * db(-6.0 + master * 22.0 + model.power) * sag_gain;
         let p = self
             .os3
             .process(p * 0.9, |s| a3.process(s, f64::tanh, lncosh));
         let p = self.resonance.tick(self.presence.tick(p));
-        // clean voicings stay linear (and levelled) and come out quieter than saturated ones
-        // at the same knob settings; even them out on the DI riff at typical starter knobs,
-        // the clean ones ~0.5 dB on top: a guitar mostly plays under its loudest peaks
-        const OUT_DB: [f32; 7] = [12.6, 6.8, 3.6, 0.3, 0.0, 0.5, -0.8];
-        flush(self.dc.tick(p) * 0.7 * db(OUT_DB[v.clamp(0, 6) as usize]))
+        flush(self.dc.tick(p) * 0.7 * db(voice.out))
     }
 }
 
@@ -801,17 +841,6 @@ impl Amp {
         self.lev_n = self.lev_n.wrapping_add(1);
         self.lev_gain += (self.lev_want - self.lev_gain) * self.lev_k;
         x * self.lev_gain
-    }
-}
-
-/// Tone stack circuit per voicing (None: acoustic, shelving EQ).
-fn stack_parts(v: i32) -> Option<StackParts> {
-    match v {
-        0 => None,
-        1 => Some(FENDER_BF),
-        2 => Some(BASSMAN),
-        3..=5 => Some(MARSHALL),
-        _ => Some(MODERN),
     }
 }
 
@@ -936,49 +965,200 @@ impl Modulation {
 
 // ------------------------------------------------------------------ master limiter
 
-/// Peak limiter: instant attack, 12 ms hold, 80 ms release, ceiling -0.3 dBFS.
+/// Samples on each side of a point that the true-peak interpolation looks at.
+const TP_HALF: usize = 6;
+
+/// Delay of the master limiter in samples at `fs`: 1 ms to turn down before a peak arrives,
+/// plus the reach of the true-peak interpolation.
+pub fn limiter_latency(fs: f32) -> usize {
+    look_ahead(fs) + TP_HALF
+}
+
+fn look_ahead(fs: f32) -> usize {
+    ((0.001 * fs) as usize).max(8)
+}
+
+/// Mean of the last `len` values.
+struct Average {
+    ring: Vec<f32>,
+    at: usize,
+    sum: f64,
+}
+
+impl Average {
+    fn new(len: usize) -> Self {
+        Average {
+            ring: vec![1.0; len],
+            at: 0,
+            sum: len as f64,
+        }
+    }
+    #[inline]
+    fn tick(&mut self, x: f32) -> f32 {
+        self.sum += x as f64 - self.ring[self.at] as f64;
+        self.ring[self.at] = x;
+        self.at = (self.at + 1) % self.ring.len();
+        (self.sum / self.ring.len() as f64) as f32
+    }
+}
+
+/// Smallest of the last `len` values (a monotonic queue in a fixed ring).
+struct Lowest {
+    ring: Vec<(f32, u32)>,
+    head: usize,
+    count: usize,
+    now: u32,
+}
+
+impl Lowest {
+    fn new(len: usize) -> Self {
+        Lowest {
+            ring: vec![(1.0, 0); len],
+            head: 0,
+            count: 0,
+            now: 0,
+        }
+    }
+    #[inline]
+    fn tick(&mut self, x: f32) -> f32 {
+        let len = self.ring.len();
+        self.now = self.now.wrapping_add(1);
+        if self.count > 0 && self.now.wrapping_sub(self.ring[self.head].1) >= len as u32 {
+            self.head = (self.head + 1) % len;
+            self.count -= 1;
+        }
+        while self.count > 0 && self.ring[(self.head + self.count - 1) % len].0 >= x {
+            self.count -= 1;
+        }
+        self.ring[(self.head + self.count) % len] = (x, self.now);
+        self.count += 1;
+        self.ring[self.head].0
+    }
+}
+
+/// Look-ahead true-peak limiter: ceiling -1 dBTP, 12 ms hold, 80 ms release. The gain is
+/// already down when a peak arrives, along a smooth 1 ms curve: an instant attack bends the
+/// waveform and clicks on every loud pick. The level is read between the samples too (4x),
+/// because that is what the converter behind the headphones plays. Below the ceiling the
+/// signal passes bit for bit, `limiter_latency` samples late.
 pub struct Limiter {
+    /// the signal waiting for its gain
+    ring: Vec<(f32, f32)>,
+    at: usize,
+    /// last samples per side, written twice so that a window is always contiguous
+    recent: [[f32; 4 * TP_HALF]; 2],
+    recent_at: usize,
+    /// samples left in which the window still holds something loud
+    loud: usize,
+    taps: [[f32; 2 * TP_HALF]; 3],
     hold: usize,
     hold_samples: usize,
     gain: f32,
     rel: f32,
+    lowest: Lowest,
+    smooth: [Average; 2],
 }
 
 impl Limiter {
+    pub const CEILING: f32 = 0.891;
+
     pub fn new(fs: f32) -> Self {
+        let n = look_ahead(fs);
+        // two averages of about half the look-ahead: together exactly n + 1 samples long
+        let a = n / 2 + 1;
+        let taps = std::array::from_fn(|k| {
+            let t = (k + 1) as f32 * 0.25;
+            let mut h: [f32; 2 * TP_HALF] = std::array::from_fn(|i| {
+                let d = PI * (i as f32 - (TP_HALF - 1) as f32 - t);
+                d.sin() / d * (0.5 + 0.5 * (d / (TP_HALF as f32 + 0.5)).cos())
+            });
+            let sum: f32 = h.iter().sum();
+            h.iter_mut().for_each(|x| *x /= sum);
+            h
+        });
         Limiter {
+            ring: vec![(0.0, 0.0); limiter_latency(fs)],
+            at: 0,
+            recent: [[0.0; 4 * TP_HALF]; 2],
+            recent_at: 0,
+            loud: 0,
+            taps,
             hold: 0,
             hold_samples: (0.012 * fs) as usize,
             gain: 1.0,
             rel: 1.0 - (-1.0 / (0.08 * fs)).exp(),
+            lowest: Lowest::new(n + 1),
+            smooth: [Average::new(a), Average::new(n + 2 - a)],
         }
     }
+
+    /// Highest level around the sample `TP_HALF` ago: itself and the three points up to the next.
     #[inline]
-    pub fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
-        let ceil = 0.966;
-        let peak = l.abs().max(r.abs());
-        if !l.is_finite() || !r.is_finite() {
-            self.hold = 0;
-            self.gain = 1.0;
-            return (0.0, 0.0);
+    fn peak(&mut self, l: f32, r: f32) -> f32 {
+        const W: usize = 2 * TP_HALF;
+        let k = self.recent_at;
+        for (side, x) in self.recent.iter_mut().zip([l, r]) {
+            side[k] = x;
+            side[k + W] = x;
         }
+        self.recent_at = (k + 1) % W;
+        // an inter-sample peak at twice the samples around it does not happen in practice:
+        // quiet passages skip the interpolation
+        if l.abs().max(r.abs()) > 0.5 * Self::CEILING {
+            self.loud = W;
+        }
+        let quiet = self.loud == 0;
+        self.loud = self.loud.saturating_sub(1);
+        let mut peak = 0f32;
+        for side in &self.recent {
+            let w = &side[k + 1..k + 1 + W];
+            peak = peak.max(w[TP_HALF - 1].abs());
+            if quiet {
+                continue;
+            }
+            for h in &self.taps {
+                let y: f32 = w.iter().zip(h).map(|(x, h)| x * h).sum();
+                peak = peak.max(y.abs());
+            }
+        }
+        peak
+    }
+
+    /// One frame in, the one from `limiter_latency` ago out. Switched off it only delays, so
+    /// the switch neither clicks nor moves the sound in time.
+    #[inline]
+    pub fn tick(&mut self, l: f32, r: f32, on: bool) -> (f32, f32) {
+        let (l, r) = if l.is_finite() && r.is_finite() {
+            (l, r)
+        } else {
+            (0.0, 0.0)
+        };
+        let peak = self.peak(l, r);
+        let level = if on { peak * self.gain } else { 0.0 };
         // Bridge successive half-cycles of low notes. Releasing between peaks
         // amplitude-modulates both channels, even for a steady sine.
-        let level = peak * self.gain;
-        if level >= ceil * 0.9999 {
+        if level >= Self::CEILING * 0.9999 {
             self.hold = self.hold_samples;
-            if level > ceil {
-                self.gain = ceil / peak;
+            if level > Self::CEILING {
+                self.gain = Self::CEILING / peak;
             }
         } else if self.hold > 0 {
             self.hold -= 1;
         } else {
             self.gain += (1.0 - self.gain) * self.rel;
-            if peak * self.gain > ceil {
-                self.gain = ceil / peak;
+            if on && peak * self.gain > Self::CEILING {
+                self.gain = Self::CEILING / peak;
                 self.hold = self.hold_samples;
             }
         }
-        (l * self.gain, r * self.gain)
+        // the lowest gain of the look-ahead, averaged over the same span, is never above what
+        // the sample leaving now needs
+        let mut g = self.lowest.tick(self.gain);
+        for s in &mut self.smooth {
+            g = s.tick(g);
+        }
+        let (l, r) = std::mem::replace(&mut self.ring[self.at], (l, r));
+        self.at = (self.at + 1) % self.ring.len();
+        (l * g, r * g)
     }
 }

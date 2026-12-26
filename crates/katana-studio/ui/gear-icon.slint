@@ -1,0 +1,278 @@
+// Small gear: pedals, rack units, amps and cabinets as the signal strip, the gear browser and the
+// pointer during a drag show them. The format, the colours and the graphic of an effect come from
+// one table (src/gear_look.rs). `Photo.icon` is the whole piece with its knobs and switches
+// (src/photo.rs, which has the same layout); the name, the graphic and the lamp are drawn over it.
+// No input handling and no animation.
+import { T } from "theme.slint";
+import { GearLook, AmpLook } from "types.slint";
+import { Photo, Part } from "photo.slint";
+import { Badge } from "gear-face.slint";
+
+/// Faceplate graphics on a 48 x 24 field, drawn with a stroke. They hint at what an effect does.
+export global GearArt {
+    public pure function path(i: int) -> string {
+        // sine
+        if i == 1 { return "M2 12 C7 0 13 0 17 12 S27 24 32 12 S42 0 46 12"; }
+        // clipped wave
+        if i == 2 { return "M2 12 L7 5 H15 L21 19 H29 L35 5 H43 L46 12"; }
+        // bolt
+        if i == 3 { return "M4 18 L17 5 L22 13 L43 4 L30 20 L25 12 Z"; }
+        // rays over a horizon
+        if i == 4 { return "M4 20 H44 M14 20 A10 10 0 0 1 34 20 M24 3 V7 M11 7 L14 10 M37 7 L34 10 M4 14 H8 M40 14 H44"; }
+        // peaks
+        if i == 5 { return "M2 21 L10 9 L14 14 L23 2 L31 15 L36 8 L46 21"; }
+        // flame
+        if i == 6 { return "M24 22 C12 22 13 12 20 8 C20 12 23 12 24 2 C34 8 37 22 24 22 M24 22 C20 20 22 16 25 14 C29 18 28 22 24 22"; }
+        // ripples
+        if i == 7 { return "M2 6 C8 1 12 11 18 6 S28 1 32 6 S42 11 46 6 M2 13 C8 8 12 18 18 13 S28 8 32 13 S42 18 46 13 M2 20 C8 15 12 25 18 20 S28 15 32 20 S42 25 46 20"; }
+        // reels
+        if i == 8 { return "M4 12 A8 8 0 1 0 20 12 A8 8 0 1 0 4 12 M28 12 A8 8 0 1 0 44 12 A8 8 0 1 0 28 12 M10 12 A2 2 0 1 0 14 12 A2 2 0 1 0 10 12 M34 12 A2 2 0 1 0 38 12 A2 2 0 1 0 34 12 M12 20 H36"; }
+        // springs
+        if i == 9 { return "M2 8 L6 3 L10 13 L14 3 L18 13 L22 3 L26 13 L30 3 L34 13 L38 3 L42 13 L46 8 M2 18 L6 15 L10 21 L14 15 L18 21 L22 15 L26 21 L30 15 L34 21 L38 15 L42 21 L46 18"; }
+        // arches
+        if i == 10 { return "M4 22 V12 A6 7 0 0 1 16 12 V22 M18 22 V9 A6 7 0 0 1 30 9 V22 M32 22 V12 A6 7 0 0 1 44 12 V22"; }
+        // hanging plate
+        if i == 11 { return "M8 5 H40 V21 H8 Z M8 5 L3 1 M40 5 L45 1 M8 21 L3 24 M40 21 L45 24 M20 13 A4 4 0 1 0 28 13 A4 4 0 1 0 20 13"; }
+        // response curve
+        if i == 12 { return "M2 16 C8 16 9 5 15 5 S22 19 28 17 S36 3 46 8 M2 21 H46"; }
+        // spiral
+        if i == 13 { return "M24 12 C24 9 29 9 29 13 C29 18 19 18 19 11 C19 4 34 4 34 13 C34 23 13 23 13 11"; }
+        // square wave
+        if i == 14 { return "M2 18 H8 V6 H17 V18 H26 V6 H35 V18 H44 V12"; }
+        // mouth
+        if i == 15 { return "M6 12 C14 3 19 4 24 7 C29 4 34 3 42 12 C34 23 14 23 6 12 Z M6 12 C16 14 32 14 42 12"; }
+        // chevrons
+        if i == 16 { return "M10 3 L20 12 L10 21 M20 3 L30 12 L20 21 M30 3 L40 12 L30 21"; }
+        // fading repeats
+        if i == 17 { return "M6 2 V22 M15 5 V19 M23 8 V16 M30 9.5 V14.5 M36 10.5 V13.5 M41 11.3 V12.7"; }
+        // rotor
+        if i == 18 { return "M12 12 A12 10 0 1 0 36 12 A12 10 0 1 0 12 12 M24 12 L15 6 M24 12 L33 18 M24 12 L33 6 M24 12 L15 18 M40 7 L44 12 L40 17 M8 7 L4 12 L8 17"; }
+        // squeezed between two bars
+        if i == 19 { return "M4 3 H44 M4 21 H44 M24 5 V10 M21 8 L24 10.5 L27 8 M24 19 V14 M21 16 L24 13.5 L27 16 M8 12 H16 M32 12 H40"; }
+        // star
+        if i == 20 { return "M24 1 L27 9 L36 6 L30 12 L36 18 L27 15 L24 23 L21 15 L12 18 L18 12 L12 6 L21 9 Z"; }
+        // backwards
+        if i == 21 { return "M42 5 V19 M36 7 V17 M30 9 V15 M24 12 H6 M12 6 L6 12 L12 18"; }
+        // swell
+        if i == 22 { return "M3 12 L45 3 V21 Z"; }
+        // steps
+        if i == 23 { return "M4 21 V14 H9 V21 M13 21 V6 H18 V21 M22 21 V11 H27 V21 M31 21 V3 H36 V21 M40 21 V16 H45 V21"; }
+        // guitar body
+        if i == 24 { return "M8 12 C8 4 17 4 20 8 C23 4 33 3 33 12 C33 21 23 20 20 16 C17 20 8 20 8 12 Z M24 12 A3 3 0 1 0 18 12 A3 3 0 1 0 24 12 M33 12 H46"; }
+        // resonant sweep
+        if i == 25 { return "M3 19 C12 19 14 17 17 8 C18 2 21 2 22 8 C24 18 32 20 45 20 M30 9 H42 M38 5 L42 9 L38 13"; }
+        // room
+        if i == 26 { return "M4 2 H44 V22 H4 Z M4 2 L16 8 M44 2 L32 8 M4 22 L16 16 M44 22 L32 16 M16 8 H32 V16 H16 Z"; }
+        // two rings
+        if i == 27 { return "M8 12 A9 9 0 1 0 26 12 A9 9 0 1 0 8 12 M22 12 A9 9 0 1 0 40 12 A9 9 0 1 0 22 12"; }
+        // gate
+        if i == 28 { return "M4 19 H15 V5 H33 V19 H44"; }
+        // up
+        if i == 29 { return "M24 22 V4 M15 12 L24 3 L33 12"; }
+        return "";
+    }
+}
+
+/// Amps by PC voicing; -1 is a capture (src/amp_look.rs).
+export global AmpArt {
+    /// how many voicings the engine has
+    in property <int> count;
+    /// the amplifier of AMP mode among them
+    out property <int> haze: 1000;
+    pure callback look(int) -> AmpLook;
+}
+
+/// Where the line of a split chain forks, or its two paths come together.
+component Fork inherits Rectangle {
+    in property <bool> merge;
+    Path {
+        width: parent.width - 6px;
+        height: parent.height * 0.6;
+        viewbox-width: 20;
+        viewbox-height: 24;
+        commands: root.merge ? "M2 3 C11 3 9 12 18 12 M2 21 C11 21 9 12 18 12" : "M2 12 C11 12 9 3 18 3 M2 12 C11 12 9 21 18 21";
+        stroke: T.accent;
+        stroke-width: 2px;
+        fill: transparent;
+    }
+}
+
+component Lamp inherits Part {
+    in property <int> led;
+    in property <bool> on;
+    in property <length> d;
+    /// its corner, where the lamp without its glow starts
+    in property <length> at-x;
+    in property <length> at-y;
+    width: d * 2;
+    height: d * 2;
+    x: at-x - d / 2;
+    y: at-y - d / 2;
+    visible: led > 0;
+    name: !root.on ? "lamp-off" : root.led == 1 ? "lamp-green" : root.led == 3 ? "lamp-yellow" : "lamp-red";
+}
+
+component Art inherits Path {
+    in property <int> art;
+    in property <length> pen: 1.6px;
+    in property <color> c;
+    viewbox-width: 48;
+    viewbox-height: 24;
+    width: self.height * 2;
+    commands: GearArt.path(root.art);
+    stroke: c;
+    stroke-width: pen;
+    fill: transparent;
+}
+
+component Name inherits Text {
+    in property <float> k;
+    in property <bool> small;
+    font-family: T.pedal;
+    font-size: k > 0.9 ? (small ? 12px : 13px) : (small ? 9.5px : 10.5px);
+    font-weight: 700;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+    wrap: word-wrap;
+    overflow: elide;
+    visible: k > 0.6;
+}
+
+component Pedal inherits Rectangle {
+    in property <GearLook> l;
+    in property <float> k;
+    in property <string> name;
+    in property <bool> on;
+    in property <int> led;
+    property <length> lamp: k > 0.9 ? 8px : k > 0.6 ? 7px : 6px;
+    property <length> pen: root.k > 0.9 ? 1.8px : 1.4px;
+    property <length> w: self.width;
+    property <length> h: self.height;
+
+    // ---------- floor pedals: compact, box, wide, mini
+    if l.shape <= 3: Rectangle {
+        /// lower edge of the knobs
+        property <bool> two: l.knobs > (l.shape == 2 ? 6 : 4) && l.shape != 3;
+        property <length> dials: ((l.knobs > 4 && l.shape < 2 ? 3px : 6px) + (self.two ? 28px : 18px)) * root.k;
+        Name {
+            k: root.k;
+            x: 3px;
+            width: parent.width - 6px;
+            small: root.l.shape == 3;
+            y: max(parent.height * 0.25, parent.dials);
+            height: parent.height * (root.l.shape == 3 ? 0.29 : 0.19);
+            text: root.name;
+            color: root.l.ink;
+        }
+        Art {
+            art: root.l.art;
+            c: root.l.trim;
+            pen: root.pen;
+            height: parent.height * (root.l.shape == 2 ? 0.24 : 0.19);
+            x: (parent.width - self.width) / 2;
+            y: parent.height * (root.l.shape == 3 ? 0.55 : root.l.shape == 2 && root.l.knobs > 6 ? 0.60 : 0.49);
+        }
+        Lamp {
+            led: root.led;
+            on: root.on;
+            d: root.lamp;
+            at-x: root.l.shape == 2 ? (parent.width - root.lamp) / 2 : root.l.shape == 3 ? 5px * root.k : 8px * root.k;
+            at-y: parent.height * (root.l.shape == 2 ? 0.82 : 0.80);
+        }
+    }
+
+    // ---------- round fuzz
+    if l.shape == 4: Rectangle {
+        Name { k: root.k; x: 6px; width: parent.width - 12px; y: parent.height * 0.33; height: parent.height * 0.18; text: root.name; color: root.l.ink; }
+        Art { art: root.l.art; c: root.l.trim; pen: root.pen; height: parent.height * 0.17; x: (parent.width - self.width) / 2; y: parent.height * 0.51; }
+        Lamp { led: root.led; on: root.on; d: root.lamp; at-x: parent.width * 0.26; at-y: parent.height * 0.76; }
+    }
+
+    // ---------- treadle: the graphic on its rubber
+    if l.shape == 5: Rectangle {
+        Art { art: root.l.art; c: root.l.trim; pen: 1.4px; height: parent.height * 0.15; x: (parent.width - self.width) / 2; y: 6px * root.k + parent.height * 0.35 - self.height / 2; }
+        Name { k: root.k; x: 3px; width: parent.width - 6px; y: parent.height * 0.76; height: parent.height * 0.21; text: root.name; color: root.l.ink; }
+        Lamp { led: root.led; on: root.on; d: root.lamp; at-x: parent.width - root.lamp - 3px; at-y: parent.height * 0.72; }
+    }
+
+    // ---------- rack panel, and the taller one with a screen
+    if l.shape == 6 || l.shape == 8: Rectangle {
+        property <length> ear: 9px * root.k;
+        property <bool> tall: root.l.shape == 8;
+        Art {
+            art: root.l.art;
+            c: root.l.trim;
+            pen: 1.4px;
+            height: tall ? min(parent.height * 0.36, parent.width * 0.19) : parent.height * 0.38;
+            x: tall ? parent.ear + 4px * root.k + (parent.width * 0.46 - self.width) / 2 : parent.ear + 5px * root.k;
+            y: tall ? 6px * root.k + (parent.height * 0.50 - self.height) / 2 : parent.height * 0.50;
+        }
+        Name {
+            k: root.k;
+            x: parent.ear + 4px;
+            width: parent.width - 2 * self.x - (tall ? 10px : 12px * root.k);
+            y: tall ? parent.height * 0.66 : 2px * root.k;
+            height: tall ? parent.height * 0.30 : parent.height * 0.44;
+            text: root.name;
+            color: root.l.ink;
+        }
+        Lamp { led: root.led; on: root.on; d: root.lamp; at-x: parent.width - parent.ear - root.lamp - 4px * root.k; at-y: tall ? parent.height * 0.76 : 7px * root.k; }
+    }
+
+    // ---------- tape machine and other cased units
+    if l.shape == 7: Rectangle {
+        Art { art: root.l.art; c: root.l.trim; pen: root.pen; height: min(parent.height * 0.34, (parent.width - 26px * root.k) * 0.45); x: (parent.width - self.width) / 2; y: 7px * root.k + (parent.height * 0.42 - self.height) / 2; }
+        Name { k: root.k; x: 12px * root.k; width: parent.width - 24px * root.k; y: parent.height * 0.75; height: parent.height * 0.23; text: root.name; color: root.l.ink; }
+        Lamp { led: root.led; on: root.on; d: root.lamp; at-x: parent.width - 21px * root.k; at-y: parent.height * 0.82; }
+    }
+
+    // ---------- slider equalizer
+    if l.shape == 9: Rectangle {
+        Name { k: root.k; x: 3px; width: parent.width - 6px; y: parent.height * 0.53; height: parent.height * 0.16; text: root.name; color: root.l.ink; }
+        Lamp { led: root.led; on: root.on; d: root.lamp; at-x: 10px * root.k; at-y: parent.height * 0.80; }
+    }
+}
+
+export component GearIcon inherits Rectangle {
+    /// ChainSlot.kind: 0 and 1 effects, 2 and 4 amps, 3 and 5 cabinets, 8 split, 9 path mixer
+    in property <int> kind;
+    /// 0 large, 1 small, 2 tiny
+    in property <int> size;
+    in property <GearLook> look;
+    /// panel of an amp; its picture has the colour already
+    in property <color> hue;
+    in property <string> title;
+    in property <bool> on: true;
+    /// 0 no lamp
+    in property <int> led;
+    property <float> k: size == 0 ? 1 : size == 1 ? 0.76 : 0.54;
+    property <bool> amp: kind == 2 || kind == 4;
+    property <bool> cab: kind == 3 || kind == 5;
+    property <int> s: look.shape;
+    property <bool> fork: kind == 8 || kind == 9;
+    width: k * (fork ? 40px : amp ? 140px : cab ? 104px : s == 0 ? 72px : s == 1 ? 78px : s == 2 ? 112px : s == 3 ? 52px : s == 4 ? 96px : s == 5 ? 68px : s == 6 ? 114px : s == 7 ? 120px : s == 8 ? 114px : 94px);
+    height: k * (fork ? 70px : amp ? 90px : cab ? (s == 2 ? 78px : 98px) : s == 0 ? 102px : s == 1 ? 94px : s == 2 ? 92px : s == 3 ? 98px : s == 4 ? 96px : s == 5 ? 108px : s == 6 ? 52px : s == 7 ? 80px : s == 8 ? 74px : 98px);
+    /// room around the piece in its picture: the shadow, or the handle of an amp
+    property <length> around: amp ? 0px : 9px * k;
+    Image {
+        x: -root.around;
+        y: root.amp ? -6px * root.k : -root.around;
+        width: root.width + 2 * root.around;
+        height: root.height + (root.amp ? 6px * root.k : 2 * root.around);
+        source: Photo.icon(root.kind, root.look, self.width, self.height, 1px / 1phx);
+    }
+    if root.fork: Fork { merge: root.kind == 9; }
+    if !root.amp && !root.cab && !root.fork: Pedal { l: root.look; k: root.k; name: root.title; on: root.on; led: root.led; }
+    if (root.amp || root.cab) && root.title != "" && root.k > 0.6: Badge {
+        x: (parent.width - self.width) / 2;
+        y: root.cab ? parent.height - self.height - 9px * root.k : parent.height * (AmpArt.look(root.s).combo ? 0.68 : 0.36) - self.height / 2;
+        height: root.k > 0.9 ? 18px : 15px;
+        most: parent.width - 18px * root.k;
+        steel: root.amp && root.s >= 4;
+        text: root.title;
+        font-size: root.k > 0.9 ? 12.5px : 10.5px;
+        spacing: 0px;
+    }
+    // bypassed
+    if !root.on: Rectangle { border-radius: root.s == 4 && !root.amp && !root.cab ? self.width / 2 : 6px * root.k; background: #0b0a098c; }
+}

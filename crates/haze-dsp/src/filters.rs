@@ -16,6 +16,19 @@ pub struct Biquad {
 }
 
 impl Biquad {
+    /// Gain at `hz`, dB.
+    #[cfg(test)]
+    pub(crate) fn db_at(&self, hz: f32, fs: f32) -> f32 {
+        let w = std::f32::consts::TAU * hz / fs;
+        let part = |c0: f32, c1: f32, c2: f32| {
+            let re = c0 + c1 * w.cos() + c2 * (2.0 * w).cos();
+            let im = c1 * w.sin() + c2 * (2.0 * w).sin();
+            re * re + im * im
+        };
+        let (n, d) = (part(self.b0, self.b1, self.b2), part(1.0, self.a1, self.a2));
+        10.0 * (n / d).log10()
+    }
+
     pub fn new() -> Self {
         Biquad {
             b0: 1.0,

@@ -31,7 +31,7 @@ params! {
     DriveAmt = 0.5,
     DriveTone = 0.5,
     DriveLevel = 0.5,
-    /// 0 Acoustic, 1 Clean, 2 Pushed, 3 Crunch, 4 Lead, 5 Brown, 6 Modern Metal
+    /// 0 Acoustic, 1 Clean, 2 Pushed, 3 Crunch, 4 Lead, 5 Brown, 6 Modern Metal, 7 Bass
     AmpVoicing = 1.0,
     AmpGain = 0.5,
     AmpBass = 0.5,
@@ -42,7 +42,7 @@ params! {
     AmpMaster = 0.5,
     AmpSag = 0.3,
     CabOn = 1.0,
-    /// 0 1x12, 1 2x12, 2 4x12, 3 user .wav
+    /// 0 1x12, 1 2x12, 2 4x12, 3 user .wav, 4 8x10 bass
     CabIr = 2.0,
     /// compressor / limiter (the patch's COMP or LIMITER effect); levels in dBFS
     CompOn = 0.0,
@@ -190,14 +190,23 @@ params! {
     DrumUser6 = 0.0,
     DrumUser7 = 0.0,
     TrainerTarget = 160.0,
+    // A PC order of the blocks (`board.rs`) runs MOD and FX at their own places, so it needs to
+    // know which of the two slots (0 MOD, 1 FX) the shared modulation, compressor and third EQ
+    // settings belong to. The fixed order never reads these.
+    ModSlot = 0.0,
+    CompSlot = 0.0,
+    FxEqSlot = 0.0,
     /// AMP stage: play the loaded NAM capture (`Cmd::SetNam`) instead of the modelled amp
     NamOn = 0.0,
+    /// room ambience behind the cabinet, 0..1 (0: off), and its size 0..1
+    RoomMix = 0.0,
+    RoomSize = 0.4,
 }
 
-const NAMED: usize = P::NamOn as usize + 1;
+const NAMED: usize = P::RoomSize as usize + 1;
 const _: () = assert!(
     DEFAULTS.len() == NAMED,
-    "NamOn must stay the last named parameter"
+    "RoomSize must stay the last named parameter"
 );
 
 /// EQ slots after the named parameters, addressed through `Params::eq`: 0 = EQ, 1 = EQ 2,
@@ -285,6 +294,12 @@ impl Params {
     pub fn set_i(&self, i: usize, x: f32) {
         self.v[i].store(x.to_bits(), Ordering::Relaxed);
     }
+    /// Take over every value of `other`, one atomic store each.
+    pub fn copy_from(&self, other: &Params) {
+        for (a, b) in self.v.iter().zip(&other.v) {
+            a.store(b.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+    }
 }
 
 /// Values the audio thread publishes for the UI (meters).
@@ -295,9 +310,12 @@ pub struct Meters {
     /// the two amp branches at the mixer, read like `in_peak`
     pub a_peak: AtomicU32,
     pub b_peak: AtomicU32,
+    /// channels of the two cabinet desks (`desk::PEAKS`): mic 1, mic 2, room left and right,
+    /// bus left and right, DI
+    pub desk: [[AtomicU32; crate::desk::PEAKS]; 2],
     pub in_clip: AtomicU32,
     pub out_clip: AtomicU32,
-    /// callbacks that took longer than their buffer duration
+    /// callbacks that took longer than their buffer duration, and errors of the output stream
     pub xruns: AtomicU32,
     /// input ring ran dry (output re-buffers: one short gap) / dropped surplus (clock drift)
     pub ring_underruns: AtomicU32,

@@ -1,11 +1,12 @@
 //! Real-time guarantees and signal sanity of the chain.
 
 use haze_dsp::chain::{Chain, Cmd};
-use haze_dsp::conv::{builtin_cab, Convolver, IrSpectrum, B};
+use haze_dsp::conv::{builtin_cab, Convolver, IrSpectrum, MicPos, B};
 use haze_dsp::practice::{LoopState, Looper};
-use haze_dsp::{EqKey, LoopAction, Meters, Params, Tuner, P};
+use haze_dsp::{EqKey, LoopAction, Meters, Params, Studio, Transport, Tuner, P};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 
 /// Counts allocations, reallocations and frees made by the armed thread only.
@@ -60,6 +61,7 @@ fn everything_on(p: &Params) {
         (P::Limiter, 1.0),
         (P::AmpVoicing, 5.0),
         (P::AmpGain, 0.8),
+        (P::RoomMix, 0.5),
     ] {
         p.set(k, v);
     }
@@ -112,6 +114,10 @@ fn process_never_allocates() {
     // IR swap prepared off the "audio thread", applied inside process
     let ir = Box::new(IrSpectrum::new(&builtin_cab(0, fs), "test"));
     h.cmds.push(Cmd::SetIr(3, ir)).ok().unwrap();
+    // a built-in slot heard through a moved mic, and the room opened and closed below
+    let moved = MicPos::at(80, 30).apply(&builtin_cab(2, fs), 5, fs);
+    let moved = Box::new(IrSpectrum::new(&moved, "mic"));
+    h.cmds.push(Cmd::SetIr(2, moved)).ok().unwrap();
     params.set(P::CabIr, 3.0);
     h.cmds
         .push(Cmd::SetLoopBuffer(vec![0f32; 4 * 48000].into_boxed_slice()))
@@ -120,6 +126,12 @@ fn process_never_allocates() {
     params.set(P::DrumOn, 1.0);
     ARMED.with(|a| a.set(true));
     for i in 0..400 {
+        match i {
+            100 => params.set(P::CabIr, 2.0),
+            250 => params.set(P::RoomMix, 0.0),
+            300 => params.set(P::RoomMix, 1.0),
+            _ => {}
+        }
         // record, overdub, undo, clear while armed
         match i {
             10 | 60 | 120 | 200 => {
@@ -136,11 +148,11 @@ fn process_never_allocates() {
         params.set(P::DrumPattern, ((i / 13) % 8) as f32);
         params.set(P::TimeSig, ((i / 29) % 3) as f32);
         params.set(P::TrainerOn, ((i / 50) % 2) as f32);
-        params.set(P::CabIr, ((i / 2) % 4) as f32);
+        params.set(P::CabIr, ((i / 2) % 5) as f32);
         params.set(P::PitchMidi, if i < 200 { 57.0 } else { -1.0 });
         // walk every model / type while armed
         params.set(P::DriveModel, (i % 6) as f32);
-        params.set(P::AmpVoicing, (i % 7) as f32);
+        params.set(P::AmpVoicing, (i % haze_dsp::amps::AMPS.len()) as f32);
         params.set(P::ModType, ((i / 7) % 5) as f32);
         params.set(P::ReverbType, [1.0, 3.0, 4.0, 5.0, 6.0][(i / 11) % 5]);
         params.set(
@@ -167,7 +179,7 @@ fn process_never_allocates() {
 fn every_block_stays_finite() {
     let fs = 48000.0;
     for model in 0..9 {
-        for voicing in 0..7 {
+        for voicing in 0..8 {
             let p = Arc::new(Params::default());
             everything_on(&p);
             p.set(P::DriveModel, model as f32);
@@ -601,6 +613,15 @@ fn studio_swaps_and_edits_do_not_allocate_or_free_on_audio_thread() {
         let branch = haze_dsp::dual::Branch::new(48000.0, settings, [true; 2], None, None);
         assert!(h.cmds.push(Cmd::SetDual(Some(Box::new(branch)))).is_ok());
         assert!(h.cmds.push(Cmd::EditDual(settings, [true, false])).is_ok());
+        let shape = haze_dsp::conv::CabShape {
+            mics: [haze_dsp::conv::MicPos::at(70, 20); 2],
+            ..Default::default()
+        };
+        // the clean DI has no cabinet: the response comes straight back
+        let ir = haze_dsp::dual::Branch::response(48000.0, &settings, true, None, &shape)
+            .unwrap()
+            .0;
+        assert!(h.cmds.push(Cmd::SetDualIr(Box::new(ir))).is_ok());
     }
     assert!(h.cmds.push(Cmd::SetDual(None)).is_ok());
     let mut left = [0.0; 128];
@@ -612,5 +633,403 @@ fn studio_swaps_and_edits_do_not_allocate_or_free_on_audio_thread() {
     }
     ARMED.with(|a| a.set(false));
     assert_eq!(events(), before);
-    assert_eq!(std::iter::from_fn(|| h.trash.pop().ok()).count(), 5);
+    // three racks, the replaced branch, the removed one and two cabinet responses
+    assert_eq!(std::iter::from_fn(|| h.trash.pop().ok()).count(), 7);
+}
+
+/// Every effect of the rack, on, turned and off, at the sample rates of common interfaces.
+#[test]
+fn rack_effects_do_not_allocate_on_audio_thread() {
+    use haze_dsp::rack::{Block, Kind, Rack};
+    for fs in [44100.0, 96000.0] {
+        for kind in Kind::ALL {
+            for &(model, name) in kind.models() {
+                let mut block = Block::new(1, kind);
+                block.set_model(model);
+                let mut rack = Rack::prepare(fs, &[block]);
+                let before = events();
+                ARMED.with(|a| a.set(true));
+                let mut top = 0f32;
+                for i in 0..8000 {
+                    let x = (i as f32 * 0.03).sin();
+                    let (l, r) = rack.tick(x, -x);
+                    top = top.max(l.abs()).max(r.abs());
+                }
+                ARMED.with(|a| a.set(false));
+                assert_eq!(events(), before, "{name} at {fs}");
+                assert!(top.is_finite() && top < 60.0, "{name} at {fs}: {top}");
+            }
+        }
+    }
+}
+
+/// Blocks dragged to new places while playing, with everything on and two amps.
+#[test]
+fn reordering_does_not_allocate_or_free_on_audio_thread() {
+    use haze_dsp::rack::{Block, Kind, Rack};
+    use haze_dsp::{Fx, Route, Seg, Unit};
+    let params = Arc::new(Params::default());
+    everything_on(&params);
+    params.set(P::ModSlot, 1.0);
+    let (mut chain, mut h) = Chain::new(48000.0, params.clone(), Arc::new(Meters::default()), None);
+    let blocks = [Block::new(1, Kind::Delay), Block::new(2, Kind::Drive)];
+    let units: Vec<Unit> = Fx::ALL
+        .map(Unit::Fx)
+        .into_iter()
+        .chain([Unit::Rack(1), Unit::Rack(2)])
+        .collect();
+    let settings = haze_dsp::dual::Settings::default();
+    let branch = haze_dsp::dual::Branch::new(48000.0, settings, [true; 2], None, None);
+    assert!(h.cmds.push(Cmd::SetDual(Some(Box::new(branch)))).is_ok());
+    let (mut left, mut right) = ([0.0; 128], [0.0; 128]);
+    let mut swaps = 0;
+    for round in 0..12 {
+        // every unit visits every segment; each fourth swap goes through the fixed order
+        let mut route = Route::default();
+        let host = |n: usize| haze_dsp::Host::ALL[(round + 3 * n) % 8];
+        route.set_forks(
+            (0..haze_dsp::SPLITS)
+                .map(|n| haze_dsp::Fork {
+                    at: host(n),
+                    mix: Default::default(),
+                    path_a: Vec::new(),
+                    path_b: Vec::new(),
+                    join: Vec::new(),
+                })
+                .collect(),
+        );
+        for (i, u) in units.iter().enumerate() {
+            route
+                .seg_mut(Seg::ALL[(i + round * 3) % Seg::ALL.len()])
+                .push(*u);
+        }
+        if round % 2 == 0 {
+            // the second amp is swapped under whatever stands between it and its cabinet
+            let b = haze_dsp::dual::Branch::new(48000.0, settings, [true; 2], None, None);
+            assert!(h.cmds.push(Cmd::SetDual(Some(Box::new(b)))).is_ok());
+            swaps += 1;
+        }
+        let route = (round % 4 != 3).then_some(&route);
+        let rack = Rack::prepare_routed(48000.0, &blocks, route, &params);
+        assert!(h.cmds.push(Cmd::SetRack(rack)).is_ok());
+        let edit = Block {
+            values: [90, 40, 50],
+            ..blocks[0]
+        };
+        assert!(h.cmds.push(Cmd::EditRackBlock(edit)).is_ok());
+        swaps += 1;
+        let mix = haze_dsp::PathMix {
+            a_level: -3,
+            a_pan: -60,
+            ..Default::default()
+        };
+        for n in 0..haze_dsp::SPLITS {
+            assert!(h.cmds.push(Cmd::EditSplit(n, mix)).is_ok());
+        }
+        let before = events();
+        ARMED.with(|a| a.set(true));
+        for i in 0..16 {
+            params.set(P::DelayOn, (i / 8 % 2) as f32);
+            params.set(P::ModSlot, (i / 5 % 2) as f32);
+            params.set(P::DriveModel, (i % 6) as f32);
+            chain.process(&[0.01; 128], &mut left, &mut right);
+        }
+        ARMED.with(|a| a.set(false));
+        assert_eq!(events(), before, "allocator touched in round {round}");
+        assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+        // the outgoing order comes back to be freed on this side
+        while h.trash.pop().is_ok() {
+            swaps -= 1;
+        }
+    }
+    assert_eq!(swaps, 0);
+}
+
+/// Second copies of preset blocks, edited while they play: nothing is built or freed.
+#[test]
+fn second_copies_of_blocks_do_not_allocate_on_the_audio_thread() {
+    use haze_dsp::rack::Rack;
+    use haze_dsp::{Fx, Route, Twin, Unit, TWINS};
+    let params = Arc::new(Params::default());
+    everything_on(&params);
+    let (mut chain, mut h) = Chain::new(48000.0, params.clone(), Arc::new(Meters::default()), None);
+    let (mut left, mut right) = ([0.0; 128], [0.0; 128]);
+    let mut back = 0;
+    for round in 0..Fx::ALL.len() {
+        let twins: Vec<Twin> = (0..TWINS)
+            .map(|k| {
+                let own = Arc::new(Params::default());
+                own.copy_from(&params);
+                Twin {
+                    id: k as u32 + 1,
+                    fx: Fx::ALL[(round + k) % Fx::ALL.len()],
+                    params: own,
+                }
+            })
+            .collect();
+        let route = Route {
+            pre: vec![Unit::Rack(1), Unit::Rack(2)],
+            main: vec![Unit::Rack(3), Unit::Rack(4)],
+            ..Default::default()
+        };
+        let rack = Rack::prepare_twinned(48000.0, &[], &twins, Some(&route), &params);
+        assert!(h.cmds.push(Cmd::SetRack(rack)).is_ok());
+        back += 1;
+        let before = events();
+        ARMED.with(|a| a.set(true));
+        for i in 0..32 {
+            for t in &twins {
+                t.params.set(P::DelayOn, (i / 8 % 2) as f32);
+                t.params.set(P::DelayMs, 100.0 + i as f32);
+                t.params.set(P::DriveModel, (i % 6) as f32);
+                t.params.set(P::ModType, (i % 5) as f32);
+            }
+            chain.process(&[0.01; 128], &mut left, &mut right);
+        }
+        ARMED.with(|a| a.set(false));
+        assert_eq!(events(), before, "allocator touched in round {round}");
+        assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+        while h.trash.pop().is_ok() {
+            back -= 1;
+        }
+    }
+    assert_eq!(back, 0);
+}
+
+/// Room off and the mics at home must not change a single bit of the output, whatever the
+/// room size says, also with the default-spot response loaded into the cabinet slot.
+#[test]
+fn default_mics_and_no_room_change_nothing() {
+    let fs = 48000.0;
+    let run = |size: f32, reload: bool| {
+        let params = Arc::new(Params::default());
+        everything_on(&params);
+        params.set(P::Source, 0.0);
+        params.set(P::RoomMix, 0.0);
+        params.set(P::RoomSize, size);
+        params.set(P::CabIr, 2.0);
+        let (mut chain, mut h) = Chain::new(fs, params, Arc::new(Meters::default()), None);
+        if reload {
+            let ir = MicPos::default().apply(&builtin_cab(2, fs), 5, fs);
+            let ir = Box::new(IrSpectrum::new(&ir, "home"));
+            h.cmds.push(Cmd::SetIr(2, ir)).ok().unwrap();
+        }
+        let mut out = Vec::new();
+        for block in 0..300 {
+            let input: Vec<f32> = (0..128)
+                .map(|i| (((block * 128 + i) as f32) * 0.031).sin() * 0.3)
+                .collect();
+            let (mut l, mut r) = (vec![0f32; 128], vec![0f32; 128]);
+            chain.process(&input, &mut l, &mut r);
+            out.extend(l.iter().chain(&r).map(|v| v.to_bits()));
+        }
+        out
+    };
+    let plain = run(0.4, false);
+    assert!(plain.iter().any(|v| *v != 0));
+    // the swap crossfades over 15 ms from the same response: rounding only shows there
+    assert!(run(1.0, false) == plain);
+    assert!(run(0.4, true)[plain.len() / 2..] == plain[plain.len() / 2..]);
+}
+
+fn studio_chain(p: Arc<Params>) -> (Chain, haze_dsp::chain::ChainHandles, Arc<Studio>) {
+    let (chain, mut h) = Chain::new(48000.0, p, Arc::new(Meters::default()), None);
+    let studio = Arc::new(Studio::new(48000));
+    assert!(h.cmds.push(Cmd::SetStudio(studio.clone())).is_ok());
+    (chain, h, studio)
+}
+
+/// Feed `blocks` blocks of a 220 Hz tone, return the left output.
+fn roll(chain: &mut Chain, blocks: usize) -> Vec<f32> {
+    let mut out = Vec::new();
+    let (mut l, mut r) = ([0f32; 128], [0f32; 128]);
+    for b in 0..blocks {
+        let inp: [f32; 128] = std::array::from_fn(|i| 0.2 * ((b * 128 + i) as f32 * 0.0288).sin());
+        chain.process(&inp, &mut l, &mut r);
+        out.extend_from_slice(&l);
+    }
+    out
+}
+
+#[test]
+fn recorder_never_allocates_on_the_audio_thread() {
+    let p = Arc::new(Params::default());
+    everything_on(&p);
+    p.set(P::Source, 0.0);
+    let (mut chain, _h, studio) = studio_chain(p);
+    let (mut l, mut r) = ([0f32; 128], [0f32; 128]);
+    let inp = [0.1f32; 128];
+    chain.process(&inp, &mut l, &mut r);
+    studio.tracks[1].arm.store(true, Relaxed);
+    assert!(studio.set_transport(Transport::Record));
+    let armed = |chain: &mut Chain, l: &mut [f32], r: &mut [f32]| {
+        ARMED.with(|a| a.set(true));
+        for _ in 0..200 {
+            chain.process(&inp, l, r);
+        }
+        ARMED.with(|a| a.set(false));
+    };
+    let before = events();
+    armed(&mut chain, &mut l, &mut r); // record two tracks
+    studio.set_transport(Transport::Stop);
+    armed(&mut chain, &mut l, &mut r);
+    studio.rewind();
+    studio.overdub.store(true, Relaxed);
+    studio.set_transport(Transport::Record);
+    armed(&mut chain, &mut l, &mut r); // overdub past the end of the take
+    studio.set_transport(Transport::Stop);
+    armed(&mut chain, &mut l, &mut r);
+    assert!(studio.set_reamp(Some(0)));
+    studio.rewind();
+    studio.set_transport(Transport::Record);
+    armed(&mut chain, &mut l, &mut r); // re-amp
+    assert_eq!(events() - before, 0);
+    assert!(studio.length() > 0);
+}
+
+#[test]
+fn recorder_records_plays_reamps_and_exports() {
+    let p = Arc::new(Params::default());
+    p.set(P::Source, 0.0);
+    p.set(P::InputAuto, 0.0);
+    let (mut chain, _h, studio) = studio_chain(p);
+    roll(&mut chain, 200);
+    assert_eq!(studio.length(), 0, "nothing is recorded while stopped");
+    assert!(studio.set_transport(Transport::Record));
+    let wet = roll(&mut chain, 100);
+    studio.set_transport(Transport::Stop);
+    roll(&mut chain, 4);
+    assert_eq!(studio.state(), Transport::Stop);
+    let len = studio.len(0);
+    assert_eq!(len, 100 * 128);
+    let at = studio.position();
+    roll(&mut chain, 4);
+    assert_eq!(studio.position(), at, "stopped: the playhead stays");
+
+    // export: the take and its DI
+    let dir = std::env::temp_dir().join(format!("haze-studio-{}", std::process::id()));
+    let files = studio.export(&dir).unwrap();
+    assert_eq!(files.len(), 3);
+    let read = |n: &str| -> Vec<f32> {
+        let mut w = hound::WavReader::open(dir.join(n)).unwrap();
+        w.samples::<f32>().map(Result::unwrap).collect()
+    };
+    let di = read("track-1-di.wav");
+    assert_eq!(di.len(), len);
+    assert!(
+        (di[300] - 0.2 * (300f32 * 0.0288).sin()).abs() < 1e-6,
+        "the DI is the raw input"
+    );
+    let stem = read("track-1.wav");
+    assert_eq!(stem.len(), 2 * len);
+    // the stem is as loud as what came out of the speakers (before the limiter)
+    let k = 2 * 9000;
+    let heard = wet[9000 + haze_dsp::blocks::limiter_latency(48000.0)];
+    assert!((stem[k] - heard).abs() < 0.05, "{} {heard}", stem[k]);
+    assert_eq!(read("mix.wav"), stem);
+
+    // playback without a guitar: the take is heard, and the transport stops at its end
+    let silence = [0f32; 128];
+    let (mut l, mut r) = ([0f32; 128], [0f32; 128]);
+    let play = |chain: &mut Chain, l: &mut [f32; 128], r: &mut [f32; 128]| {
+        let mut peak = 0f32;
+        for _ in 0..50 {
+            chain.process(&silence, l, r);
+            peak = l.iter().fold(peak, |m, x| m.max(x.abs()));
+        }
+        peak
+    };
+    play(&mut chain, &mut l, &mut r);
+    play(&mut chain, &mut l, &mut r);
+    let quiet = play(&mut chain, &mut l, &mut r);
+    studio.set_transport(Transport::Play);
+    assert!(play(&mut chain, &mut l, &mut r) > quiet + 0.01);
+    studio.tracks[0].mute.store(true, Relaxed);
+    play(&mut chain, &mut l, &mut r);
+    // the end of the take, then 5 ms of fade out
+    play(&mut chain, &mut l, &mut r);
+    assert_eq!(studio.state(), Transport::Stop);
+    assert_eq!(studio.wanted(), Transport::Stop);
+    studio.tracks[0].mute.store(false, Relaxed);
+
+    // re-amp through another sound: the wet changes, the DI stays
+    assert!(studio.set_reamp(Some(0)));
+    studio.rewind();
+    assert!(studio.set_transport(Transport::Record));
+    play(&mut chain, &mut l, &mut r);
+    roll(&mut chain, 60);
+    studio.set_transport(Transport::Stop);
+    roll(&mut chain, 4);
+    studio.export(&dir).unwrap();
+    assert_eq!(read("track-1-di.wav")[..len], di[..]);
+    assert!(read("track-1.wav")[..2 * len] != stem[..]);
+
+    assert!(studio.clear(0));
+    assert_eq!(studio.length(), 0);
+    assert!(studio.export(&dir).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Both desks with every channel up, their mics moved and soloed, and the tape at another speed.
+#[test]
+fn the_desk_and_the_varispeed_do_not_allocate_or_free_on_audio_thread() {
+    use haze_dsp::desk::{Desk, Strip};
+    use haze_dsp::dual::{Branch, Settings};
+    let fs = 48000.0;
+    let meters = Arc::new(Meters::default());
+    let params = Arc::new(Params::default());
+    // the gate holds the first quarter of a second
+    params.set(P::GateOn, 0.0);
+    let (mut chain, mut h) = Chain::new(fs, params, meters.clone(), None);
+    let branch = Branch::new(fs, Settings::default(), [true; 2], None, None);
+    let studio = Arc::new(Studio::new(48000));
+    studio.set_transport(Transport::Record);
+    h.cmds.push(Cmd::SetStudio(studio.clone())).ok().unwrap();
+    let dual = Cmd::SetDual(Some(Box::new(branch)));
+    h.cmds.push(dual).ok().unwrap();
+    let mut desk = Desk {
+        room: Strip::at(-3),
+        di: Strip::at(-6),
+        room_kind: 5,
+        ..Desk::default()
+    };
+    desk.mic1.pan = -60;
+    let ir = || {
+        let x = MicPos::at(70, 12).apply(&builtin_cab(2, fs), 5, fs);
+        Box::new(IrSpectrum::new(&x, "2"))
+    };
+    for which in 0..2 {
+        h.cmds.push(Cmd::SetIrB(which, 0, ir())).ok().unwrap();
+        let on = Cmd::SetDesk(which, Some(desk), true, 0);
+        h.cmds.push(on).ok().unwrap();
+    }
+    let (mut l, mut r) = ([0.0; 128], [0.0; 128]);
+    let x: Vec<f32> = (0..128).map(|i| 0.2 * (i as f32 * 0.2).sin()).collect();
+    let before = events();
+    for round in 0..120 {
+        match round {
+            40 => {
+                studio.set_transport(Transport::Play);
+                studio.speed.set(0.6);
+                studio.pitch.set(3.0);
+                studio.looped.store(true, Relaxed);
+            }
+            60 => {
+                desk.room_kind = 7;
+                desk.mic1.mute = true;
+                let next = Cmd::SetDesk(0, Some(desk), true, 3);
+                h.cmds.push(next).ok().unwrap();
+            }
+            90 => h.cmds.push(Cmd::SetDesk(1, None, false, 0)).ok().unwrap(),
+            _ => {}
+        }
+        ARMED.with(|a| a.set(true));
+        chain.process(&x, &mut l, &mut r);
+        ARMED.with(|a| a.set(false));
+        assert!(l.iter().chain(&r).all(|v| v.is_finite()));
+    }
+    assert_eq!(events(), before);
+    for bank in &meters.desk {
+        assert!(Meters::take_peak(&bank[0]) > 0.0 && Meters::take_peak(&bank[6]) > 0.0);
+    }
 }

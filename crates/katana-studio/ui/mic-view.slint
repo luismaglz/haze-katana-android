@@ -1,0 +1,234 @@
+// Close-up of the speaker behind the grille with the microphones in front of it: each stands on a
+// grid from the centre of the cone to its edge and from the grille to 60 cm away. The ring moves
+// it, the dot at its tail turns it. The picture is rendered with a fixed camera
+// (crates/katana-art/blender/driver.py), whose map of that plane is in `Eye`.
+import { T } from "theme.slint";
+import { CabUi } from "types.slint";
+import { Part } from "photo.slint";
+
+global Eye {
+    // offset along the cone and distance from it, in the units of the scene
+    public pure function off(pos: float) -> float { pos / 100 * 1.36 }
+    // near the grille a centimetre counts for more, so it gets more room
+    public pure function away(dist: float) -> float { 0.12 + sqrt(dist / 60) * 2.9 }
+    pure function depth(x: float, z: float) -> float { 0.07482 * x - 0.06506 * z + 1 }
+    // shares of the picture
+    public pure function across(x: float, z: float) -> float { (0.15726 * x + 0.1053 * z + 0.32022) / depth(x, z) }
+    public pure function down(x: float, z: float) -> float { (-0.05774 * x + 0.05021 * z + 0.46273) / depth(x, z) }
+    // and back
+    pure function back(v: float) -> float { 0.81012 * v + 0.62514 }
+    public pure function x(u: float, v: float) -> float { (3.59256 * u - 5.64222 * v + 1.46038) / back(v) }
+    public pure function z(u: float, v: float) -> float { (4.13145 * u + 5.96296 * v - 4.08221) / back(v) }
+}
+
+/// A straight line on the plane.
+component Line inherits Path {
+    in property <float> x1;
+    in property <float> z1;
+    in property <float> x2;
+    in property <float> z2;
+    viewbox-width: self.width / 1px;
+    viewbox-height: self.height / 1px;
+    stroke-width: 1px;
+    MoveTo { x: Eye.across(root.x1, root.z1) * root.width / 1px; y: Eye.down(root.x1, root.z1) * root.height / 1px; }
+    LineTo { x: Eye.across(root.x2, root.z2) * root.width / 1px; y: Eye.down(root.x2, root.z2) * root.height / 1px; }
+}
+
+/// The plane in front of the cone: 1 to 60 cm away, centre to edge.
+component Grid inherits Rectangle {
+    in property <int> side;
+    for d in [1, 5, 15, 30, 60]: Line {
+        x1: 0;
+        z1: Eye.away(d);
+        x2: root.side * Eye.off(100);
+        z2: Eye.away(d);
+        stroke: #ffffff2c;
+    }
+    for p in 5: Line {
+        x1: root.side * Eye.off(p * 25);
+        z1: Eye.away(1);
+        x2: root.side * Eye.off(p * 25);
+        z2: Eye.away(60);
+        stroke: p == 0 ? #ffffff70 : #ffffff1c;
+    }
+    // one scale is enough for both halves
+    for d in root.side > 0 ? [5, 15, 30, 60] : []: Text {
+        x: Eye.across(Eye.off(103), Eye.away(d)) * root.width;
+        y: Eye.down(Eye.off(103), Eye.away(d)) * root.height - self.height;
+        text: d + " cm";
+        color: T.text-2;
+        font-size: 12px;
+    }
+    if root.side > 0: Text {
+        x: Eye.across(0, Eye.away(60)) * root.width + 6px;
+        y: Eye.down(0, Eye.away(60)) * root.height;
+        text: "centre";
+        color: T.text-2;
+        font-size: 12px;
+    }
+}
+
+component Stand inherits Rectangle {
+    in property <string> letter;
+    in property <color> hue;
+    in property <bool> silent;
+    in property <bool> draggable;
+    in property <int> pos;
+    in property <int> dist;
+    in property <int> angle;
+    /// 1 or -1: which way from the centre it moves
+    in property <int> side: 1;
+    /// its settings are the ones on the panel: only then it shows the arc it turns on
+    in property <bool> picked;
+    callback pick;
+    callback edit(string, int);
+    property <float> tx: side * Eye.off(pos);
+    property <float> tz: Eye.away(dist);
+    // the arc its tail turns on
+    property <float> long: 1.0;
+    pure function ax(a: float) -> float { tx + side * long * sin(a * 1deg) }
+    pure function az(a: float) -> float { tz + long * cos(a * 1deg) }
+    property <length> hx: Eye.across(tx, tz) * self.width;
+    property <length> hy: Eye.down(tx, tz) * self.height;
+    property <length> ex: Eye.across(ax(angle), az(angle)) * self.width;
+    property <length> ey: Eye.down(ax(angle), az(angle)) * self.height;
+    // nearer to the eye it is larger
+    property <float> k: self.width / 900px * (0.85 + tz * 0.13);
+    opacity: silent ? 0.45 : 1;
+    // where it points: straight at the cone from the capsule
+    Line { x1: root.tx; z1: root.tz; x2: root.tx; z2: 0; stroke: root.hue.with-alpha(0.55); stroke-width: 1.5px; }
+    for i in root.picked ? 6 : 0: Line {
+        x1: root.ax(i * 10);
+        z1: root.az(i * 10);
+        x2: root.ax(i * 10 + 10);
+        z2: root.az(i * 10 + 10);
+        stroke: root.hue;
+        stroke-width: 2px;
+    }
+    // barrel with its light side, then the capsule
+    for part[i] in [{ w: 26, c: #060606 }, { w: 22, c: #1f1e20 }, { w: 8, c: #45444a }]: Line {
+        x1: root.tx;
+        z1: root.tz;
+        x2: root.tx + (root.ax(root.angle) - root.tx) * 0.9;
+        z2: root.tz + (root.az(root.angle) - root.tz) * 0.9;
+        y: i == 2 ? -4px * root.k : 0px;
+        stroke: part.c;
+        stroke-width: part.w * 1px * root.k;
+    }
+    Rectangle {
+        width: 38px * root.k;
+        height: self.width;
+        x: root.hx - self.width / 2;
+        y: root.hy - self.height / 2;
+        border-radius: self.width / 2;
+        background: @radial-gradient(circle, #8d8c90 0%, #5a595d 45%, #29282b 100%);
+        border-width: 2px;
+        border-color: #0a0a0a;
+    }
+    ring := Rectangle {
+        width: 30px;
+        height: 30px;
+        x: root.hx - self.width / 2;
+        y: root.hy - self.height / 2;
+        border-radius: 15px;
+        background: root.hue;
+        border-width: 2px;
+        border-color: move.has-hover || move.pressed ? T.text : #000000a0;
+        Text { text: root.letter; color: T.accent-ink; font-size: 15px; font-weight: 800; }
+        move := TouchArea {
+            enabled: root.draggable;
+            mouse-cursor: self.pressed ? grabbing : grab;
+            changed pressed => { if self.pressed { root.pick(); } }
+            moved => {
+                if self.pressed {
+                    root.go((ring.x + self.mouse-x) / root.width, (ring.y + self.mouse-y) / root.height);
+                }
+            }
+        }
+    }
+    dot := Rectangle {
+        width: 18px;
+        height: 18px;
+        x: root.ex - self.width / 2;
+        y: root.ey - self.height / 2;
+        border-radius: 9px;
+        background: #12100f;
+        border-width: 3px;
+        border-color: turn.has-hover || turn.pressed ? T.text : root.hue;
+        visible: root.picked;
+        turn := TouchArea {
+            x: -6px;
+            y: -6px;
+            width: 30px;
+            height: 30px;
+            enabled: root.draggable;
+            mouse-cursor: self.pressed ? grabbing : grab;
+            moved => {
+                if self.pressed {
+                    root.face((dot.x - 6px + self.mouse-x) / root.width, (dot.y - 6px + self.mouse-y) / root.height);
+                }
+            }
+        }
+    }
+    function go(u: float, v: float) {
+        root.edit("pos", clamp(round(side * Eye.x(u, v) / 1.36 * 100), 0, 100));
+        root.edit("dist", clamp(round(pow(clamp((Eye.z(u, v) - 0.12) / 2.9, 0, 1), 2) * 60), 1, 60));
+    }
+    function face(u: float, v: float) {
+        root.edit("angle", clamp(round(atan2(side * (Eye.x(u, v) - root.tx), max(0.01, Eye.z(u, v) - root.tz)) / 1deg), 0, 60));
+    }
+    if move.has-hover || move.pressed || turn.has-hover || turn.pressed: Rectangle {
+        x: root.hx + 22px;
+        y: root.hy - 34px;
+        width: said.preferred-width + 14px;
+        height: 24px;
+        border-radius: T.r-sm;
+        background: #000000d0;
+        said := Text { text: root.pos + " % · " + root.dist + " cm · " + root.angle + "°"; color: T.text; font-family: T.mono; font-size: 12px; font-weight: 700; }
+    }
+}
+
+export component MicView inherits Rectangle {
+    in property <CabUi> c;
+    in property <bool> a-silent;
+    in property <bool> b-silent;
+    in property <bool> draggable;
+    /// the one on the panel: 0 or 1, else none
+    in property <int> picked;
+    callback pick(int);
+    callback moved(string, int);
+    clip: true;
+    pic := Rectangle {
+        width: min(root.width, root.height * 1.5);
+        height: self.width / 1.5;
+        Part { width: parent.width; height: parent.height; name: "driver"; }
+        // the second microphone has the other half of the cone
+        Grid { width: parent.width; height: parent.height; side: 1; }
+        if root.c.on: Grid { width: parent.width; height: parent.height; side: -1; }
+        if root.c.on: Stand {
+            side: -1;
+            letter: "2";
+            picked: root.picked == 1;
+            pick => { root.pick(1); }
+            hue: T.fx(1);
+            silent: root.b-silent;
+            draggable: root.draggable;
+            pos: root.c.b-pos.value;
+            dist: root.c.b-dist.value;
+            angle: root.c.b-angle.value;
+            edit(what, v) => { root.moved("b-" + what, v); }
+        }
+        Stand {
+            letter: "1";
+            picked: root.picked == 0;
+            pick => { root.pick(0); }
+            hue: T.accent;
+            silent: root.a-silent;
+            draggable: root.draggable;
+            pos: root.c.a-pos.value;
+            dist: root.c.a-dist.value;
+            angle: root.c.a-angle.value;
+            edit(what, v) => { root.moved("a-" + what, v); }
+        }
+    }
+}

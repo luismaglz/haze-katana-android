@@ -1,0 +1,412 @@
+// The signal map of PC mode, under the stage: the whole path from IN to OUT in the order the engine plays it
+// (src/pc_chain.rs), as small gear on one cable. A second amp splits the cable in two; every
+// branch has its colour, and one that is muted goes dark. Click a
+// piece to put it on the stage, its switch (or a double click anywhere on it) to bypass it, the
+// right button for its menu. Effects can be dragged to any place or off the strip; the amps and
+// their cabinets move along their cables. The window owns the drag, because it also starts in the gear browser and the
+// piece in the hand is drawn above everything; the strip reports the pointer in window
+// coordinates and shows the place `spot`.
+import { T } from "theme.slint";
+import { Icon, Icons, Tip } from "widgets.slint";
+import { Part } from "photo.slint";
+import { GearIcon } from "gear-icon.slint";
+import { ChainSlot, ChainWire, DropSpot, DragItem } from "types.slint";
+
+/// IN / OUT socket in its plate.
+export component Socket inherits Rectangle {
+    in property <string> text;
+    /// Amp mode: the preset is on the KATANA
+    in property <bool> hot;
+    width: 42px;
+    height: 58px;
+    Part { x: -4px; y: -1px; width: 50px; height: 60px; name: "socket"; }
+    Text { y: 37px; text: root.text; color: root.hot ? T.engine : T.text-2; font-family: T.pedal; font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+}
+
+/// A round corner of a cable: from a junction down (or up) to a branch. The junction is at the
+/// left end when it opens to the right.
+component Bend inherits Rectangle {
+    in property <color> c;
+    in property <bool> right;
+    in property <bool> up;
+    in property <length> r;
+    /// from the row of the junction to the row of the branch
+    in property <length> drop;
+    property <float> w: r / 1px;
+    property <float> h: drop / 1px;
+    // 5 px of margin for the glow
+    property <float> from-x: right ? 5 : w + 5;
+    property <float> to-x: right ? w + 5 : 5;
+    property <float> from-y: up ? h + 5 : 5;
+    property <float> to-y: up ? 5 : h + 5;
+    property <string> line: "M" + from-x + " " + from-y + " V" + (up ? 5 + w : h + 5 - w) + " Q" + from-x + " " + to-y + " " + to-x + " " + to-y;
+    width: r + 10px;
+    height: drop + 10px;
+    for s in [{ pen: 9px, a: 0.16 }, { pen: 3px, a: 1.0 }]: Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: root.w + 10;
+        viewbox-height: root.h + 10;
+        commands: root.line;
+        stroke: root.c.with-alpha(s.a);
+        stroke-width: s.pen;
+        fill: transparent;
+    }
+}
+
+/// How the rig is laid out: one amp, two, a split.
+component LayoutKey inherits Rectangle {
+    in property <string> d;
+    in property <string> tip;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: 34px;
+    height: 28px;
+    border-radius: 6px;
+    background: active ? T.accent.with-alpha(0.16) : ta.has-hover && enabled ? T.fill-press : T.fill-hover;
+    border-width: 1px;
+    border-color: active ? T.accent.with-alpha(0.7) : T.edge;
+    Path {
+        width: 22px;
+        height: 18px;
+        viewbox-width: 22;
+        viewbox-height: 18;
+        commands: root.d;
+        stroke: root.active ? T.accent : root.enabled ? T.text-2 : T.text-3;
+        stroke-width: 1.8px;
+        fill: transparent;
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    if ta.has-hover: Tip { x: parent.width + 6px; y: 2px; text: root.tip; }
+}
+
+export component ChainStrip inherits Rectangle {
+    in property <[ChainSlot]> slots;
+    /// blocks of the preset the PC engine has no part for
+    in property <[ChainSlot]> idle;
+    in property <float> units;
+    in property <[ChainWire]> wires;
+    /// a split inside a branch: two sub-rows on either side
+    in property <bool> deep;
+    in property <int> selected: -1;
+    in property <int> idle-selected: -1;
+    in property <bool> dual;
+    /// something is in the hand, from here or from the gear browser
+    in property <bool> dragging;
+    in property <DropSpot> spot;
+    callback clicked(int, int, int);
+    callback toggled(int, int, int);
+    /// a slot was picked up, and where the pointer is (window coordinates)
+    callback grabbed(ChainSlot, length, length);
+    callback moved-to(length, length);
+    callback released;
+    callback cancelled;
+    callback menu(ChainSlot, length, length);
+    /// "+": open the gear browser for this side of the amp
+    callback add(bool);
+    /// "one", "two" amps, "split"
+    callback arrange(string);
+    /// the A / B key of an amp branch: 0 or 1
+    callback mute(int);
+    /// the branches that reach the mixer
+    in property <bool> a-heard: true;
+    in property <bool> b-heard: true;
+    /// the rack of a newer Haze: only look
+    in property <bool> locked;
+
+    /// IN after the layout keys, OUT
+    property <length> head: 100px;
+    property <length> side: 56px;
+    property <length> idle-w: idle.length > 0 ? (self.width < 1500px ? 74px : 96px) : 0px;
+    property <length> room: self.width - head - side - idle-w - 12px;
+    property <length> u: clamp(room / max(1, units), 41px, 112px);
+    /// two rows of gear or more
+    property <bool> two: wires.length > 1;
+    /// 0 large, 1 small, 2 tiny
+    out property <int> size: !two && u >= 78px ? 0 : u >= 57px && !deep ? 1 : 2;
+    property <float> k: size == 0 ? 1 : size == 1 ? 0.76 : 0.54;
+    property <length> left: head + max(0px, (room - units * u) / 2);
+    property <length> row-off: !two ? 0px : deep ? 60px : 43px;
+    /// from a branch to its sub-rows
+    property <length> sub-off: 30px;
+    property <length> mid: self.height / 2;
+    height: deep ? 248px : two ? 178px : size == 0 ? 132px : 104px;
+    clip: true;
+    background: @linear-gradient(180deg, #1a1816, #100f0e);
+    Rectangle { y: 0; height: 1px; background: #000000; }
+    Rectangle { y: 1px; height: 1px; background: #ffffff12; }
+
+    public pure function unit-at(x: length) -> float {
+        return (x - root.absolute-position.x - root.left) / root.u;
+    }
+    /// branch under the pointer, 0 with one amp
+    public pure function row-at(y: length) -> int {
+        return !root.two ? 0
+            : !root.deep ? (y - root.absolute-position.y < root.mid ? 1 : 2)
+            : y - root.absolute-position.y < root.mid - root.row-off ? 3
+            : y - root.absolute-position.y < root.mid ? 4
+            : y - root.absolute-position.y < root.mid + root.row-off ? 5 : 6;
+    }
+    /// over the strip, with some room for an unsteady hand
+    public pure function holds(x: length, y: length) -> bool {
+        return y > root.absolute-position.y - 22px && y < root.absolute-position.y + root.height + 26px
+            && x > root.absolute-position.x - 10px && x < root.absolute-position.x + root.width - root.idle-w;
+    }
+    pure function row-y(r: int) -> length {
+        return root.mid + (r == 0 ? 0px : r == 1 ? -root.row-off : r == 2 ? root.row-off
+            : r < 5 ? -root.row-off + (r == 3 ? -root.sub-off : root.sub-off)
+            : root.row-off + (r == 5 ? -root.sub-off : root.sub-off));
+    }
+
+    // ---------- cables
+    property <length> out-end: root.width - root.idle-w - 50px;
+    property <length> bend: deep ? 10px : 14px;
+    pure function wire-x(x: float) -> length {
+        return x == -1 ? 84px : x == -2 ? root.out-end : root.left + x * root.u;
+    }
+    pure function heard(row: int) -> bool {
+        return !root.dual || row == 0 || (row == 1 || row == 3 || row == 4 ? root.a-heard : root.b-heard);
+    }
+    pure function tint(row: int) -> color {
+        return root.heard(row) ? T.path(row) : #45413c;
+    }
+    for w in root.wires: Rectangle {
+        property <bool> along: w.row0 == w.row1;
+        visible: self.along;
+        property <length> from: root.wire-x(w.x0) + (w.bend0 ? root.bend : 0px);
+        x: self.from;
+        y: root.row-y(w.row0) - 5px;
+        width: self.along ? max(0px, root.wire-x(w.x1) - (w.bend1 ? root.bend : 0px) - self.from) : 0px;
+        height: 10px;
+        Rectangle { height: 9px; background: root.tint(w.row0).with-alpha(0.16); }
+        Rectangle { height: 3px; background: root.tint(w.row0); }
+    }
+    for w in root.wires: Rectangle {
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        if w.row0 != w.row1: Bend {
+            x: root.wire-x(w.x0) - 5px - (w.bend0 ? 0px : root.bend);
+            y: min(root.row-y(w.row0), root.row-y(w.row1)) - 5px;
+            c: root.tint(w.row1);
+            right: w.bend0;
+            up: w.row1 == 1 || w.row1 == 3 || w.row1 == 5;
+            r: root.bend;
+            drop: abs(root.row-y(w.row1) - root.row-y(w.row0));
+        }
+    }
+    // the junctions, above the cables
+    for w in root.wires: Rectangle {
+        visible: w.row0 != w.row1;
+        x: root.wire-x(w.x0) - 5px;
+        y: root.row-y(w.row0) - 5px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: #100f0e;
+        border-width: 2px;
+        border-color: root.tint(w.row0);
+    }
+
+    // ---------- layout keys
+    VerticalLayout {
+        x: 8px;
+        y: (parent.height - self.height) / 2;
+        width: 34px;
+        height: 92px;
+        spacing: 4px;
+        LayoutKey { d: "M2 9 H20 M15 5 L20 9 L15 13"; tip: root.dual ? "One amp: removes amp B" : "One amp"; active: !root.dual; enabled: !root.locked; clicked => { if root.dual { root.arrange("one"); } } }
+        LayoutKey { d: "M1 9 H6 M6 9 C10 9 7 3 12 3 H21 M6 9 C10 9 7 15 12 15 H21"; tip: "Two amps side by side"; active: root.dual; enabled: !root.locked; clicked => { if !root.dual { root.arrange("two"); } } }
+        LayoutKey { d: "M1 9 H4 C7 9 5 4 9 4 H13 C17 4 15 9 18 9 H21 M4 9 C7 9 5 14 9 14 H13 C17 14 15 9 18 9"; tip: "Add a split for effects side by side"; enabled: !root.locked; clicked => { root.arrange("split"); } }
+    }
+    Socket { x: 50px; y: root.mid - 29px; text: "IN"; }
+    Socket { x: root.width - root.idle-w - 50px; y: root.mid - 29px; text: "OUT"; }
+
+    // ---------- the place the piece in the hand takes
+    if root.dragging && (root.spot.action == 1 || root.spot.action == 2): Rectangle {
+        property <bool> gap: root.spot.action == 1;
+        x: root.left + root.spot.x * root.u + (gap ? 2px : -1px);
+        y: root.row-y(root.spot.row) - self.height / 2;
+        width: root.spot.w * root.u - (gap ? 4px : -2px);
+        height: root.deep ? 56px : root.two ? 84px : root.height - 12px;
+        border-radius: 8px;
+        background: T.accent.with-alpha(gap ? 0.16 : 0.30);
+        border-width: 2px;
+        border-color: T.accent;
+        // pointers at both ends of the gap
+        if gap: Path { y: -1px; width: 14px; height: 8px; viewbox-width: 14; viewbox-height: 8; commands: "M0 0 H14 L7 8 Z"; fill: T.accent; }
+        if gap: Path { y: parent.height - 7px; width: 14px; height: 8px; viewbox-width: 14; viewbox-height: 8; commands: "M0 8 H14 L7 0 Z"; fill: T.accent; }
+    }
+
+    // ---------- gear
+    for s[i] in root.slots: slot := Rectangle {
+        x: root.left + s.x * root.u;
+        y: root.row-y(s.row) - self.height / 2;
+        width: s.w * root.u;
+        height: !root.two ? root.height - 8px : root.deep && s.row > 2 ? 58px : 84px;
+        // neighbours make room while something is in the hand; nothing moves otherwise
+        animate x, y { duration: root.dragging ? 110ms : 0ms; easing: ease-out; }
+        property <bool> plus: s.kind == 6 || s.kind == 7;
+        property <bool> sel: i == root.selected;
+        property <bool> lit: ta.has-hover && !root.dragging && !plus;
+        // light under the selected gear
+        if (slot.sel || slot.lit) && !s.ghost: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: icon.width + 8px;
+            height: icon.height + 8px;
+            border-radius: s.kind < 2 && s.look.shape == 4 ? self.width / 2 : 9px;
+            background: slot.sel ? T.accent.with-alpha(0.25) : #ffffff10;
+            border-width: slot.sel ? 2px : 1px;
+            border-color: slot.sel ? T.accent : #ffffff50;
+        }
+        icon := GearIcon {
+            visible: !slot.plus && !s.ghost;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            kind: slot.plus ? 0 : s.kind;
+            size: root.size;
+            look: s.look;
+            hue: s.hue;
+            title: s.detail != "" && s.kind == 0 ? s.detail : s.title;
+            on: s.on;
+            led: s.has-sw ? s.led : 0;
+        }
+        ta := TouchArea {
+            property <length> px;
+            property <length> py;
+            /// 0 up, 1 pressed, 2 in the hand
+            property <int> hold;
+            enabled: !slot.plus;
+            mouse-cursor: self.hold == 2 ? grabbing : s.movable ? grab : pointer;
+            // the footswitch, or the lamp side of a rack unit
+            pure function on-switch(x: length, y: length) -> bool {
+                return s.has-sw && (s.look.shape >= 6 && s.look.shape <= 8
+                    ? x > icon.x + icon.width - 22px * root.k && x < icon.x + icon.width
+                    : s.look.shape != 5 && y > icon.y + icon.height * 0.70 && y < icon.y + icon.height
+                        && (s.look.shape == 2 || abs(x - self.width / 2) < 18px * root.k));
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    if e.button == PointerEventButton.left {
+                        self.px = self.mouse-x;
+                        self.py = self.mouse-y;
+                        self.hold = 1;
+                    } else if e.button == PointerEventButton.right && self.hold != 2 {
+                        root.menu(s, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    if self.hold == 2 {
+                        self.hold = 0;
+                        root.moved-to(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        root.released();
+                    } else if self.hold == 1 {
+                        self.hold = 0;
+                        if self.has-hover {
+                            if self.on-switch(self.px, self.py) {
+                                root.toggled(s.kind, s.index, s.section);
+                            } else {
+                                root.clicked(s.kind, s.index, s.section);
+                            }
+                        }
+                    }
+                }
+                if e.kind == PointerEventKind.cancel {
+                    if self.hold == 2 { root.cancelled(); }
+                    self.hold = 0;
+                }
+            }
+            double-clicked => {
+                if s.has-sw && !self.on-switch(self.px, self.py) { root.toggled(s.kind, s.index, s.section); }
+            }
+            moved => {
+                if self.hold == 1 && (abs(self.mouse-x - self.px) > 4px || abs(self.mouse-y - self.py) > 4px) {
+                    if s.movable || s.can-remove {
+                        self.hold = 2;
+                        root.grabbed(s, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+                if self.hold == 2 {
+                    root.moved-to(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+        if slot.plus: Rectangle {
+            width: root.size == 2 ? 22px : 28px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: pta.has-hover ? T.accent : @linear-gradient(160deg, #4a453f, #211e1b);
+            border-width: 1px;
+            border-color: pta.has-hover ? T.accent-hi : #00000090;
+            Icon { d: Icons.plus; size: 16px; tint: pta.has-hover ? T.accent-ink : T.text; }
+            pta := TouchArea { mouse-cursor: pointer; clicked => { root.add(s.kind == 6); } }
+        }
+        // names that do not fit on tiny gear
+        if ta.has-hover && !root.dragging && root.size == 2: Tip {
+            x: clamp((parent.width - self.width) / 2, 4px - parent.x, root.width - self.width - 4px - parent.x);
+            y: -1px;
+            text: s.detail != "" && s.kind == 0 ? s.detail : s.title;
+        }
+    }
+
+    // ---------- A and B at the fork of the amps: a click mutes the branch
+    for w in root.wires: Rectangle {
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        if w.amp > 0: Rectangle {
+            property <bool> live: root.heard(w.amp);
+            x: root.wire-x(w.x0) - 10px;
+            y: (root.row-y(w.row0) + root.row-y(w.row1)) / 2 - 10px;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: self.live ? T.path(w.amp) : #1c1a18;
+            border-width: 1px;
+            border-color: mta.has-hover ? #ffffff : self.live ? #00000080 : #6a645c;
+            Text { text: w.amp == 1 ? "A" : "B"; color: parent.live ? #14110d : T.text-3; font-size: 11.5px; font-weight: 800; }
+            mta := TouchArea { mouse-cursor: pointer; clicked => { root.mute(w.amp - 1); } }
+            if mta.has-hover && !root.dragging: Tip { x: 26px; y: -2px; text: (parent.live ? "Mute amp " : "Muted: hear amp ") + (w.amp == 1 ? "A" : "B"); }
+        }
+    }
+
+    // ---------- blocks with no part in the PC engine
+    if root.idle.length > 0: Rectangle {
+        x: root.width - root.idle-w;
+        width: root.idle-w;
+        background: #00000050;
+        Rectangle { x: 0; width: 1px; background: #ffffff14; }
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            alignment: center;
+            Text { text: "AMP ONLY"; color: T.text-3; font-family: T.pedal; font-size: 10.5px; font-weight: 600; letter-spacing: 1px; horizontal-alignment: center; }
+            for s[i] in root.idle: Rectangle {
+                height: root.idle.length > 3 && !root.two ? 17px : 24px;
+                border-radius: 4px;
+                background: ita.has-hover ? T.fill-press : T.fill-hover;
+                border-width: 1px;
+                border-color: i == root.idle-selected ? T.accent : T.edge;
+                Icon { x: 4px; d: Icons.lock; size: 10px; tint: T.text-3; }
+                Text {
+                    x: 15px;
+                    width: parent.width - 18px;
+                    text: s.title;
+                    color: s.on ? T.text-2 : T.text-3;
+                    font-family: T.pedal;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                ita := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(s.kind, s.index, s.section); } }
+                if ita.has-hover: Tip { x: -self.width - 12px; text: s.locked; }
+            }
+        }
+    }
+}

@@ -128,6 +128,11 @@ export global T {
         return #FF4D5E;
     }
 
+    /// cable of a row of the signal map (ChainSlot.row): the common line, path A, path B. None of
+    /// them is the accent, which marks the selection
+    public pure function path(row: int) -> color {
+        return row == 0 ? #CFC3AF : row == 1 || row == 3 || row == 4 ? #E8C15A : #7C9BFF;
+    }
     public pure function led(state: int) -> color {
         if state == 1 { return led-green; }
         if state == 2 { return led-red; }

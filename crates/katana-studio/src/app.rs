@@ -1,7 +1,16 @@
 //! Application state and UI binding. Runs on the UI thread only.
 
+#[path = "gear_look.rs"]
+mod gear_look;
+pub(crate) use gear_look::STOCK_CAB;
+#[path = "pc_chain.rs"]
+mod pc_chain;
 #[path = "rack_ui.rs"]
 mod rack_ui;
+#[path = "studio.rs"]
+mod studio;
+#[path = "tone_match.rs"]
+mod tone_match;
 use crate::history::History;
 use crate::panel::{group_of, NodeDef, Panel, STATUS};
 use crate::{
@@ -25,6 +34,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+#[cfg(test)]
+pub(crate) use studio::midi_in;
 
 thread_local! {
     static APP: RefCell<Option<Rc<RefCell<App>>>> = const { RefCell::new(None) };
@@ -66,7 +77,7 @@ fn load_audio_cfg(root: &std::path::Path) -> haze_dsp::Config {
 }
 
 /// Interface preferences (`ui.conf`).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct UiCfg {
     /// size in percent: 100, 125, 150
     scale: i32,
@@ -79,6 +90,10 @@ struct UiCfg {
     gear_pedals: bool,
     /// help line over the signal chain
     hints: bool,
+    /// input and output level of the PC engine, dB from where it starts
+    gains: [f32; 2],
+    /// favourites of the gear browser
+    favs: std::collections::BTreeSet<String>,
 }
 
 impl Default for UiCfg {
@@ -90,9 +105,15 @@ impl Default for UiCfg {
             effect_names: true,
             gear_pedals: false,
             hints: true,
+            gains: [0.0; 2],
+            favs: Default::default(),
         }
     }
 }
+
+/// Range of the input and the output fader, dB; and what an output of 0 is for the engine.
+const GAINS: [(f32, f32); 2] = [(-24.0, 24.0), (-30.0, 18.0)];
+const OUT_ZERO: f32 = -18.0;
 
 fn load_ui_cfg(root: &std::path::Path) -> UiCfg {
     let mut c = UiCfg::default();
@@ -117,6 +138,14 @@ fn load_ui_cfg(root: &std::path::Path) -> UiCfg {
             Some(("pedals", v)) => c.gear_pedals = v == "gear",
             Some(("names", v)) => c.effect_names = v != "slot",
             Some(("hints", v)) => c.hints = v != "0",
+            Some((k @ ("in" | "out"), v)) => {
+                let i = (k == "out") as usize;
+                let v = v.parse().ok().filter(|v: &f32| v.is_finite());
+                c.gains[i] = v.map_or(0.0, |v| v.clamp(GAINS[i].0, GAINS[i].1));
+            }
+            Some(("fav", v)) => {
+                c.favs.insert(v.to_string());
+            }
             _ => {}
         }
     }
@@ -125,15 +154,18 @@ fn load_ui_cfg(root: &std::path::Path) -> UiCfg {
 
 fn save_ui_cfg(root: &std::path::Path, c: &UiCfg) {
     let txt = format!(
-        "scale={}\nsort={}\nskin={}\nnames={}\nhints={}\npedals={}\n",
+        "scale={}\nsort={}\nskin={}\nnames={}\nhints={}\npedals={}\nin={}\nout={}\n",
         c.scale,
         c.sort,
         c.skin,
         if c.effect_names { "effect" } else { "slot" },
         c.hints as i32,
-        if c.gear_pedals { "gear" } else { "standard" }
+        if c.gear_pedals { "gear" } else { "standard" },
+        c.gains[0],
+        c.gains[1]
     );
-    let _ = std::fs::write(root.join("ui.conf"), txt);
+    let favs: String = c.favs.iter().map(|f| format!("fav={f}\n")).collect();
+    let _ = std::fs::write(root.join("ui.conf"), txt + &favs);
 }
 
 use crate::practice::PracticeCfg;
@@ -442,12 +474,23 @@ fn input_label(name: Option<&str>, ch: Option<usize>) -> String {
     }
 }
 
+/// After the current callback returns: hiding inside close-requested would race its own answer.
+fn hide_window() {
+    Timer::single_shot(Duration::ZERO, || {
+        with_app(|a| {
+            let _ = a.ui().hide();
+        })
+    });
+}
+
 /// What waits behind the "unsaved changes" dialog.
 enum Pending {
     /// open this tone (and send it to the amp when `audition` and connected)
     Tone { id: String, audition: bool },
     /// the window was asked to close
     Close,
+    /// closing, and the recorder holds takes that are not on disk
+    Takes,
 }
 
 /// What the Undo button of a toast does.
@@ -503,6 +546,30 @@ pub struct App {
     /// undo/redo of `edit`; reset when another tone (or the other A/B snapshot) comes up
     hist: History<Patch>,
     rack: rack_ui::Editor,
+    /// `edit` is the patch of a second copy of a block just now (`insp_edit`)
+    in_twin: bool,
+    /// gear on the stage of PC mode, and the rows of its signal strip
+    stage: pc_chain::Stage,
+    /// stamps for the two histories, so PC mode undoes their steps in the order they were made
+    step: u64,
+    /// stamp shared by everything one gesture changes
+    joint: Option<u64>,
+    /// the engine runs an order of the user's own (the last rack it took was built for one)
+    rack_routed: bool,
+    /// the order of that rack
+    rack_route: Option<haze_dsp::Route>,
+    /// faders of the desk behind cabinet A or B the engine has not got yet
+    pub(crate) desk_edit: [bool; 2],
+    /// the engine plays cabinet A through a desk
+    pub(crate) desk_live: bool,
+    /// EQ 2 was on since the preset was opened: it keeps its place on the strip when bypassed
+    eq2_kept: bool,
+    /// units of the strip while something is dragged over it
+    drag_units: Option<f32>,
+    /// what each row of `slots` shows
+    placed: Vec<pc_chain::Item>,
+    slots: Rc<VecModel<crate::ChainSlot>>,
+    idle_slots: Rc<VecModel<crate::ChainSlot>>,
     /// undo/redo of the A/B snapshot that is not on screen (swapped in with it)
     hist_other: History<Patch>,
     /// a navigation or window close held back until the user decides about unsaved edits
@@ -520,6 +587,12 @@ pub struct App {
     follow_amp: bool,
     /// Knob turns from the amp applied but not drawn yet (one redraw per event-loop turn).
     remote_dirty: bool,
+    /// audition of the gear browser, its favourites and search
+    pub(crate) heard: pc_chain::Heard,
+    heard_gen: u64,
+    favs: std::collections::BTreeSet<String>,
+    gear_query: String,
+    gear_fav_only: bool,
 
     /// signal flow currently shown on the pedalboard
     layout: Vec<Node>,
@@ -545,6 +618,8 @@ pub struct App {
     effect_names: bool,
     gear_pedals: bool,
     hints: bool,
+    /// input and output level of the PC engine, dB from where it starts
+    gains: [f32; 2],
     os_scale: f32,
     /// A/B compare: the snapshot not on screen, and which slot is on screen (0 = A, 1 = B)
     ab_other: Option<Patch>,
@@ -553,6 +628,8 @@ pub struct App {
     dsp: Arc<haze_dsp::Params>,
     engine: Option<haze_dsp::Engine>,
     audio_cfg: haze_dsp::Config,
+    /// recorder and MIDI learn of PC mode (studio.rs)
+    studio: studio::StudioUi,
     tuner: Option<haze_dsp::Tuner>,
     tu: TunerUi,
     /// PC FX page model, built on the first visit
@@ -562,8 +639,6 @@ pub struct App {
     prui: Option<crate::practice::PracticeUi>,
     /// practice.conf is written a moment after the last change (fader drags fire per move)
     pr_save: Timer,
-    /// voicing chosen on the PC side that the Katana does not have (PUSHED / MODERN)
-    dsp_voicing: Option<i32>,
     di_on: bool,
     meter_timer: Timer,
     meter_tick: u32,
@@ -577,6 +652,10 @@ pub struct App {
     track_mem: [bool; 2],
     /// a loop export was asked for and the audio thread has not handed the copy back yet
     loop_export_wait: bool,
+    /// a Tone Match that is listening (tone_match.rs)
+    listening: Option<tone_match::Listening>,
+    /// Tone Match may choose the cabinet and its microphones too
+    match_cab: bool,
     /// a user cabinet .wav sits in IR slot 3 and overrides the voicing's cab
     user_ir: bool,
     /// NAM and IR files in the engine now (what "Pin" records), and whether the open preset
@@ -589,6 +668,10 @@ pub struct App {
     pub(crate) cab_a: Option<(String, Vec<f32>)>,
     pub(crate) cab_b: Option<(std::path::PathBuf, Vec<f32>)>,
     pub(crate) cab_blended: bool,
+    /// the engine's built-in cabinet slots hold moved or second mics, not the stock response
+    pub(crate) cab_shaped: bool,
+    /// the built-in cabinet responses at the engine's rate, computed on first need
+    pub(crate) cab_stock: Option<(f32, [Vec<f32>; haze_dsp::conv::CABS.len()])>,
     pub(crate) cab_solo: u8,
     /// second amp: listening state, load generation, and whether the engine holds a branch
     pub(crate) dual_mute: [bool; 2],
@@ -598,6 +681,11 @@ pub struct App {
     /// second-amp commands and the cabinet IR still waiting for room in the engine's queue
     pub(crate) dual_next: Option<Option<Box<haze_dsp::dual::Branch>>>,
     pub(crate) dual_edit: bool,
+    /// amp B's cabinet waits for a new response
+    pub(crate) dual_cab: bool,
+    pub(crate) cab_b_solo: u8,
+    /// the second IR of amp B's cabinet: path, rate, samples
+    pub(crate) cab_b_second: Option<(std::path::PathBuf, f32, Vec<f32>)>,
     pub(crate) cab_retry: bool,
     taps: Vec<std::time::Instant>,
     // ---- IR library window: packs as listed when it opened (rows point into this)
@@ -738,6 +826,10 @@ impl App {
         ui.set_tones(ModelRc::from(rows.clone()));
         let pedals = Rc::new(VecModel::default());
         ui.set_pedals(ModelRc::from(pedals.clone()));
+        let slots = Rc::new(VecModel::default());
+        ui.set_chain_slots(ModelRc::from(slots.clone()));
+        let idle_slots = Rc::new(VecModel::default());
+        ui.set_chain_idle(ModelRc::from(idle_slots.clone()));
         let audio_cfg = load_audio_cfg(lib.root());
         ui.set_audio_buffer(audio_cfg.buffer as i32);
         ui.set_audio_rate(audio_cfg.rate as i32);
@@ -765,6 +857,19 @@ impl App {
             saved: Patch::default(),
             hist: History::new(Patch::default()),
             rack: rack_ui::Editor::open(None),
+            in_twin: false,
+            stage: Default::default(),
+            step: 0,
+            joint: None,
+            rack_routed: false,
+            rack_route: None,
+            desk_edit: [false; 2],
+            desk_live: false,
+            eq2_kept: false,
+            drag_units: None,
+            placed: Vec::new(),
+            slots,
+            idle_slots,
             hist_other: History::new(Patch::default()),
             pending_nav: None,
             undo_op: None,
@@ -775,6 +880,11 @@ impl App {
             cur_slot: 255,
             follow_amp: false,
             remote_dirty: false,
+            heard: Default::default(),
+            heard_gen: 0,
+            favs: Default::default(),
+            gear_query: String::new(),
+            gear_fav_only: false,
             layout: vec![],
             pedals,
             // lower deck starts on the amp, so the inspector is never an empty hole
@@ -792,19 +902,20 @@ impl App {
             effect_names: true,
             gear_pedals: false,
             hints: true,
+            gains: [0.0; 2],
             os_scale: 1.0,
             ab_other: None,
             ab_slot: 0,
             dsp: Arc::new(haze_dsp::Params::default()),
             engine: None,
             audio_cfg,
+            studio: Default::default(),
             tuner: None,
             tu,
             pcfx: None,
             pr: PracticeCfg::default(),
             prui: None,
             pr_save: Timer::default(),
-            dsp_voicing: None,
             // the DI riff plays only on request (DI ▶): starting it on its own put a loud demo
             // riff on the speakers the moment the PC engine came up
             di_on: false,
@@ -815,6 +926,8 @@ impl App {
             loop_track: 0,
             track_mem: [false; 2],
             loop_export_wait: false,
+            listening: None,
+            match_cab: true,
             user_ir: false,
             current_asset: Default::default(),
             from_pin: [false; 2],
@@ -822,6 +935,8 @@ impl App {
             cab_a: None,
             cab_b: None,
             cab_blended: false,
+            cab_shaped: false,
+            cab_stock: None,
             cab_solo: 0,
             dual_mute: [false; 2],
             dual_solo: 0,
@@ -829,6 +944,9 @@ impl App {
             dual_live: false,
             dual_next: None,
             dual_edit: false,
+            dual_cab: false,
+            cab_b_solo: 0,
+            cab_b_second: None,
             cab_retry: false,
             taps: Vec::new(),
             ir_packs: Vec::new(),
@@ -839,6 +957,7 @@ impl App {
         let app = Rc::new(RefCell::new(app));
         APP.with(|a| *a.borrow_mut() = Some(app.clone()));
         bind(ui);
+        crate::photo::install(ui);
         let mut a = app.borrow_mut();
         a.pr = PracticeCfg::load(a.lib.root());
         a.pr.apply(&a.dsp, ui);
@@ -854,6 +973,12 @@ impl App {
         (a.ui_scale, a.sort, a.skin, a.effect_names, a.hints) =
             (cfg.scale, cfg.sort, cfg.skin, cfg.effect_names, cfg.hints);
         a.gear_pedals = cfg.gear_pedals;
+        a.favs = cfg.favs;
+        a.gains = cfg.gains;
+        a.dsp.set(haze_dsp::P::InputGainDb, a.gains[0]);
+        a.dsp.set(haze_dsp::P::OutGainDb, OUT_ZERO + a.gains[1]);
+        ui.set_in_gain(a.gains[0]);
+        ui.set_out_gain(a.gains[1]);
         ui.set_gear_pedals(a.gear_pedals);
         ui.set_ui_scale(a.ui_scale);
         ui.set_sort(a.sort);
@@ -1364,7 +1489,7 @@ impl App {
                         }
                     })
                     .collect();
-                TemplateRow {
+                let row = TemplateRow {
                     name: s(t.name),
                     style: s(t.style),
                     blurb: s(t.blurb),
@@ -1385,7 +1510,8 @@ impl App {
                         .collect::<Vec<_>>()
                         .join(" · ")),
                     blocks: ModelRc::new(VecModel::from(blocks)),
-                }
+                };
+                self.pc_card(t, row)
             })
             .collect();
         self.ui().set_templates(ModelRc::new(VecModel::from(rows)));
@@ -1415,7 +1541,6 @@ impl App {
         self.refresh_history();
         self.ab_other = None;
         self.ab_slot = 0;
-        self.dsp_voicing = None;
         self.refresh_ab();
         self.ui().set_has_selection(true);
         self.sync_selected_index();
@@ -1471,6 +1596,7 @@ impl App {
                 id: id.to_string(),
                 audition: audition_it,
             });
+            self.ui().set_unsaved_takes(false);
             self.ui().set_show_unsaved(true);
             return;
         }
@@ -1489,6 +1615,13 @@ impl App {
         if choice == 2 {
             return;
         }
+        if matches!(pending, Pending::Takes) {
+            // export keeps the window open: it runs on its own thread and says where it wrote
+            return match choice {
+                0 => self.export_takes(),
+                _ => hide_window(),
+            };
+        }
         if choice == 0 {
             self.save_current();
             if self.has_unsaved() {
@@ -1502,13 +1635,20 @@ impl App {
                     audition(self);
                 }
             }
-            Pending::Close => {
-                Timer::single_shot(Duration::ZERO, || {
-                    with_app(|a| {
-                        let _ = a.ui().hide();
-                    })
-                });
-            }
+            Pending::Close => self.close_window(),
+            Pending::Takes => {}
+        }
+    }
+
+    /// Close, unless that would lose recorded takes: then ask.
+    fn close_window(&mut self) {
+        let takes = self.takes_at_risk();
+        self.ui().set_unsaved_takes(takes);
+        if takes {
+            self.pending_nav = Some(Pending::Takes);
+            self.ui().set_show_unsaved(true);
+        } else {
+            hide_window();
         }
     }
 
@@ -1668,8 +1808,65 @@ impl App {
             effect_names: self.effect_names,
             gear_pedals: self.gear_pedals,
             hints: self.hints,
+            gains: self.gains,
+            favs: self.favs.clone(),
         };
         save_ui_cfg(self.lib.root(), &c);
+    }
+
+    /// The faders of the engine's input (0) and output (1).
+    fn set_gain(&mut self, i: usize, db: f32) {
+        // the middle is easy to hit again
+        let db = if db.abs() < 0.5 { 0.0 } else { db };
+        self.gains[i] = db.clamp(GAINS[i].0, GAINS[i].1);
+        self.dsp.set(haze_dsp::P::InputGainDb, self.gains[0]);
+        self.dsp
+            .set(haze_dsp::P::OutGainDb, OUT_ZERO + self.gains[1]);
+        self.ui().set_in_gain(self.gains[0]);
+        self.ui().set_out_gain(self.gains[1]);
+    }
+
+    /// The click of the metronome: over a groove it takes the groove's place.
+    fn toggle_click(&mut self) {
+        let on = !self.dsp.on(haze_dsp::P::DrumOn);
+        if on && self.pr.pattern != 0 {
+            self.practice(|c| c.pattern = 0);
+        }
+        self.dsp.set(haze_dsp::P::DrumOn, on as i32 as f32);
+        self.ui().set_drum_on(on);
+    }
+
+    /// Meters of the mixer on the stage.
+    fn desk_meters(&mut self, m: &haze_dsp::Meters) {
+        use pc_chain::Stage;
+        let which = match self.stage {
+            Stage::CabA => 0,
+            Stage::CabB => 1,
+            _ => return,
+        };
+        let ui = self.ui();
+        if self.hw || ui.get_page() != 0 {
+            return;
+        }
+        let mut p = ui.get_desk_peaks();
+        let peaks = [
+            &mut p.mic1,
+            &mut p.mic2,
+            &mut p.room_l,
+            &mut p.room_r,
+            &mut p.bus_l,
+            &mut p.bus_r,
+            &mut p.di,
+        ];
+        for (shown, new) in peaks.into_iter().zip(&m.desk[which]) {
+            let new = haze_dsp::Meters::take_peak(new).max(1e-4);
+            // like the fader: -60 dB at the bottom
+            let new = (1.0 + new.log10() * 20.0 / 60.0).clamp(0.0, 1.0);
+            // in steps of the bar's pixels, so a steady tone repaints nothing
+            let fall = (*shown - 0.03).max(0.0);
+            *shown = (new.max(fall) * 200.0).round() / 200.0;
+        }
+        ui.set_desk_peaks(p);
     }
 
     fn pedal_finish(&self, d: &NodeDef) -> PedalFinish {
@@ -1690,7 +1887,7 @@ impl App {
         let rgb = slint::Color::from_rgb_u8;
         match finish {
             PedalFinish::Screamer => return rgb(0x75, 0xb4, 0x52),
-            PedalFinish::Fuzz => return rgb(0x50, 0x4c, 0x49),
+            PedalFinish::Fuzz => return rgb(0xa5, 0x3d, 0x33),
             PedalFinish::Chorus => return rgb(0x7d, 0xba, 0xd9),
             PedalFinish::TapeEcho => return rgb(0xee, 0xd5, 0x9d),
             PedalFinish::Standard => {}
@@ -1699,6 +1896,15 @@ impl App {
             katana_hue(self.variant_sel(d))
         } else {
             d.hue
+        }
+    }
+
+    /// Graphic behind the pane of a pedal of AMP mode.
+    fn pedal_art(&self, d: &NodeDef) -> i32 {
+        match (self.block_face(d).art, d.node) {
+            (0, Node::Eq) => gear_look::CURVE,
+            (0, Node::SendReturn) => gear_look::CHEVRON,
+            (art, _) => art,
         }
     }
 
@@ -1765,8 +1971,7 @@ impl App {
             led: self.variant_sel(d).map_or(1, |c| c as i32 + 1),
             finish,
             hue,
-            // silkscreen colour: dark on bright enclosures, cream on dark ones
-            ink: ink_for(hue),
+            art: self.pedal_art(d),
             movable: chain::movable(n),
             is_amp: n == Node::Amp,
             type_first: matches!(n, Node::Booster | Node::Mod | Node::Fx | Node::PedalFx),
@@ -1782,18 +1987,34 @@ impl App {
     }
 
     fn refresh_rig(&mut self) {
+        if self.in_twin {
+            return;
+        }
         let rt = self.routing();
         self.layout = rt.layout();
         let rows: Vec<Pedal> = self.layout.iter().map(|n| self.pedal_row(*n)).collect();
         self.pedals.set_vec(rows);
+        self.refresh_order();
+        self.refresh_fx_count();
+        self.refresh_inspector();
+    }
+
+    /// Name of the chain order and the menu of ready-made ones.
+    fn refresh_order(&self) {
         let ui = self.ui();
-        let cur = chain::CHAIN_PRESETS.iter().position(|p| p.routing == rt);
+        let rt = self.routing();
+        // in PC mode the preset may have an order that no KATANA chain has
+        let own = !self.hw && self.rack.rig.order.is_some();
+        let cur = (chain::CHAIN_PRESETS.iter())
+            .position(|p| p.routing == rt)
+            .filter(|_| !own);
         let pat = nice(PATTERN_NAMES[rt.pattern as usize]);
         // readable order name; the Katana's pattern number ("Chain 2-2") is jargon, so it only
         // shows when the order matches none of the named presets
-        ui.set_eq_post(rt.eq_post);
+        ui.set_eq_post(if own { self.eq_behind() } else { rt.eq_post });
         ui.set_ed_chain_name(s(match cur {
             Some(i) => chain::CHAIN_PRESETS[i].name.to_string(),
+            None if own => "Custom order".into(),
             None => pat,
         }));
         let opts: Vec<crate::ChainOpt> = chain::CHAIN_PRESETS
@@ -1815,8 +2036,6 @@ impl App {
             })
             .collect();
         ui.set_chain_presets(ModelRc::new(VecModel::from(opts)));
-        self.refresh_fx_count();
-        self.refresh_inspector();
     }
 
     /// "4 / 9" active-effects chip in the tone header.
@@ -1865,11 +2084,16 @@ impl App {
     }
 
     fn refresh_pedal(&mut self, n: Node) {
+        // the board and the strip show the preset's own block
+        if self.in_twin {
+            return;
+        }
         if let Some(i) = self.layout.iter().position(|x| *x == n) {
             let row = self.pedal_row(n);
             self.pedals.set_row_data(i, row);
         }
         self.refresh_fx_count();
+        self.refresh_chain();
     }
 
     /// A param of node `n` by its PRM name (MkII or Gen 3 id), among those its current type uses.
@@ -1961,6 +2185,24 @@ impl App {
     }
 
     fn refresh_inspector(&mut self) {
+        // inside `insp_edit` the copy's patch is already in place
+        if self.in_twin {
+            return self.fill_inspector();
+        }
+        if let Some(t) = self.staged_twin() {
+            let patch = rack_ui::twin_patch(&t, &self.edit);
+            let own = std::mem::replace(&mut self.edit, patch);
+            self.fill_inspector();
+            self.edit = own;
+            let ui = self.ui();
+            ui.set_insp_title(s(format!("{} 2", ui.get_insp_title())));
+        } else {
+            self.fill_inspector();
+        }
+        self.refresh_chain();
+    }
+
+    fn fill_inspector(&mut self) {
         let ui = self.ui();
         let Some(n) = self.insp else {
             ui.set_insp_open(false);
@@ -1995,6 +2237,7 @@ impl App {
         };
         ui.set_insp_hue(hue);
         ui.set_insp_ink(ink_for(hue));
+        ui.set_insp_art(self.pedal_art(d));
         ui.set_insp_has_sw(d.sw.is_some());
         ui.set_insp_on(self.node_on(d));
         ui.set_insp_variant(self.variant_sel(d).map_or(-1, |c| c as i32));
@@ -2418,10 +2661,22 @@ impl App {
         let Some(p) = chain::CHAIN_PRESETS.get(i) else {
             return;
         };
-        if p.routing == self.routing() {
+        let own = !self.hw && self.rack.rig.order.is_some();
+        if p.routing == self.routing() && !own {
             return;
         }
-        self.set_routing(p.routing);
+        self.jointly(|a| {
+            if p.routing != a.routing() {
+                a.set_routing(p.routing);
+            }
+            if own {
+                let rig = rack_ui::Rig {
+                    order: None,
+                    ..a.rack.rig.clone()
+                };
+                a.put_rig(rig, false);
+            }
+        });
         self.toast(format!("Chain: {}", p.name), false);
     }
 
@@ -2447,7 +2702,8 @@ impl App {
     /// Change one parameter of the edited patch; streams it to the amp if this tone is live.
     fn set_param(&mut self, r: ParamRef, v: i16) {
         let (rel, data) = self.edit.set(r, v);
-        if self.is_live() {
+        // a second copy of a block is the PC engine's alone
+        if self.is_live() && !self.in_twin {
             self.dev.send(Cmd::Param { rel, data });
         }
     }
@@ -2469,6 +2725,7 @@ impl App {
     // ------------------------------------------------------------------ engine mode, A/B
 
     fn set_mode(&mut self, hw: bool) {
+        self.audition_end();
         self.hw = hw;
         let ui = self.ui();
         ui.global::<T>().set_hw(hw);
@@ -2478,11 +2735,14 @@ impl App {
         } else if std::env::var_os("KATANA_NO_DEVICE").is_none() {
             self.start_engine();
         }
+        self.midi_ports();
         // back on the amp: it may have drifted while edits stayed local
         if self.is_live() {
             self.dev.send(Cmd::Audition(Box::new(self.edit.clone())));
         }
         ui.set_ed_live(self.is_live());
+        self.refresh_history();
+        self.refresh_order();
         if self.sel.is_some() {
             self.refresh_inspector();
         }
@@ -2520,7 +2780,11 @@ impl App {
                 t.set_reference(self.tu.reference as f32);
                 self.tuner = Some(t);
                 self.engine = Some(e);
+                self.rack_routed = false;
+                self.desk_edit = [false; 2];
+                self.desk_live = false;
                 self.send_rack();
+                self.studio_attach();
                 // a fresh chain: looper memory and the user IR went with the old one
                 self.loop_frames = 0;
                 self.track_mem = [false; 2];
@@ -2535,9 +2799,11 @@ impl App {
                 self.cab_a = None;
                 self.cab_b = None;
                 self.cab_blended = false;
+                self.cab_shaped = false;
                 self.dual_live = false;
                 self.dual_next = None;
                 self.dual_edit = false;
+                self.dual_cab = false;
                 self.cab_retry = false;
                 self.dual_gen += 1;
                 self.sync_dsp();
@@ -2548,7 +2814,7 @@ impl App {
                 }
                 // the library IR picked last time (FFT of ≤ 8192 samples, once per engine start)
                 let last = crate::irlib::dir(self.lib.root()).join(&self.pr.ir);
-                if !self.pr.ir.is_empty() && last.is_file() {
+                if !self.pr.ir.is_empty() && haze_dsp::stock::available(&last) {
                     self.load_wav(&last.to_string_lossy(), true);
                 }
                 // and the NAM capture that was playing (built on a worker thread)
@@ -2567,14 +2833,19 @@ impl App {
     }
 
     fn stop_engine(&mut self) {
+        self.audition_end();
         self.meter_timer.stop();
         self.engine = None;
+        self.studio_detach();
+        self.listening = None;
+        self.refresh_tone_match();
         self.loop_export_wait = false;
         self.tuner = None;
         let ui = self.ui();
         ui.set_audio_running(false);
         ui.set_in_level(0.0);
         ui.set_out_level(0.0);
+        ui.set_desk_peaks(Default::default());
         ui.set_tuner_active(false);
         ui.set_tuner_note(s("—"));
     }
@@ -2588,6 +2859,8 @@ impl App {
         if self.cab_retry {
             self.send_cab();
         }
+        self.flush_desk();
+        self.tone_match_frame();
         let Some(e) = self.engine.as_mut() else {
             return;
         };
@@ -2634,6 +2907,7 @@ impl App {
             ui.set_b_level(haze_dsp::Meters::take_peak(&m.b_peak));
         }
         audio_debug(&m, &self.dsp, ip, op);
+        self.desk_meters(&m);
         ui.set_in_level(fall(ui.get_in_level(), ip));
         ui.set_out_level(fall(ui.get_out_level(), op));
         for (i, flag) in [&m.in_clip, &m.out_clip].into_iter().enumerate() {
@@ -2688,7 +2962,7 @@ impl App {
             if let Some(p) = self.prui.as_mut() {
                 p.meters(
                     &m,
-                    on_page && ui.get_practice_tab() == crate::practice::TAB_MIXER,
+                    on_page && crate::practice::TABS_METERS.contains(&ui.get_practice_tab()),
                 );
             }
         }
@@ -2698,6 +2972,7 @@ impl App {
                 self.loop_export_done(&buf, n);
             }
         }
+        self.studio_tick();
         // the speed trainer moves the tempo from the audio thread
         let bpm = self.dsp.get(haze_dsp::P::Bpm).round() as i32;
         if bpm != self.pr.bpm {
@@ -3452,14 +3727,7 @@ impl App {
 
     /// ‹ / ›: previous / next IR of the library, wrapping; from the built-in cab, the first one.
     fn ir_step(&mut self, d: i32) {
-        let all = crate::irlib::list(self.lib.root());
-        if all.is_empty() {
-            self.toast(
-                "IR library is empty: paste a folder of .wav IRs (e.g. a Tone3000 pack)",
-                true,
-            );
-            return;
-        }
+        let all = crate::irlib::cabs(self.lib.root());
         let cur = all.iter().position(|p| {
             p.file_name()
                 .is_some_and(|n| n.to_string_lossy() == self.pr.ir)
@@ -3560,23 +3828,18 @@ impl App {
                 _ => {}
             }
         }
-        let voicing = self
-            .dsp_voicing
-            .unwrap_or_else(|| voicing_of(e.get(self.panel.amp_type)));
+        let voicing =
+            (self.rack.rig.voicing).unwrap_or_else(|| voicing_of(e.get(self.panel.amp_type)));
         d.set(P::AmpVoicing, voicing as f32);
         d.set(
             P::CabIr,
             if self.user_ir {
                 3.0
             } else {
-                match voicing {
-                    0 => 0.0,
-                    1 | 2 => 1.0,
-                    _ => 2.0,
-                }
+                haze_dsp::conv::CAB_SLOTS[haze_dsp::conv::cab_of(voicing)] as f32
             },
         );
-        d.set(P::AmpSag, if voicing >= 3 { 0.45 } else { 0.25 });
+        d.set(P::AmpSag, haze_dsp::blocks::sag_of(voicing));
         d.set(P::NamOn, if self.nam_on { 1.0 } else { 0.0 });
 
         // pedals: on/off, type, and the knobs found by name in the first section
@@ -3654,6 +3917,7 @@ impl App {
         });
         d.set(P::ModOn, pick.is_some() as i32 as f32);
         if let Some((n, k)) = pick {
+            d.set(P::ModSlot, (n == Node::Fx) as i32 as f32);
             d.set(P::ModType, k as f32);
             d.set(P::ModPre, pre_amp(n) as i32 as f32);
             d.set(P::ModRate, 0.1 + 7.9 * knob(n, &["RATE"], 0.3).powi(2));
@@ -3981,6 +4245,7 @@ impl App {
         if let Some(n) = comp {
             let b = fx_block(n);
             let v = |prm: &str| raw(b, prm);
+            d.set(P::CompSlot, (n == Node::Fx) as i32 as f32);
             d.set(P::CompPre, pre_amp(n) as i32 as f32);
             let (thresh, ratio, att, rel, level, tone) = if ty(n) == "COMP" {
                 // BOSS COMP family: SUSTAIN lowers the threshold and raises the ratio together
@@ -4097,6 +4362,7 @@ impl App {
                     } else {
                         "PRM_FX1_PEQ_"
                     };
+                    d.set(P::FxEqSlot, (n == Node::Fx) as i32 as f32);
                     set(2, true, pre_amp(n), fx_block(n), pfx);
                 }
                 None => set(2, false, false, "", ""),
@@ -4171,7 +4437,8 @@ impl App {
             d.set(P::ReverbMix, v("PRM_REVERB_EFFECT_LEVEL") / 100.0);
             d.set(P::ReverbDirect, v("PRM_REVERB_DIRECT_LEVEL") / 100.0);
         }
-        self.ui().set_dsp_voicing(self.dsp_voicing.unwrap_or(-1));
+        self.ui()
+            .set_dsp_voicing(self.rack.rig.voicing.unwrap_or(-1));
     }
 
     fn refresh_ab(&self) {
@@ -4208,10 +4475,20 @@ impl App {
     }
 
     fn after_edit(&mut self) {
-        if matches!(self.insp, Some(Node::Eq | Node::Delay | Node::Delay2)) {
+        if self.in_twin {
+            return;
+        }
+        self.audition_end();
+        if matches!(self.insp, Some(Node::Eq | Node::Delay | Node::Delay2))
+            && self.staged_twin().is_none()
+        {
             self.refresh_extras();
         }
-        self.hist.commit(&self.edit, std::time::Instant::now());
+        let stamp = self.stamp();
+        if (self.hist).commit(&self.edit, std::time::Instant::now(), stamp) {
+            self.rack.history.drop_redo();
+            self.rack.history.end_gesture();
+        }
         self.refresh_history();
         self.sync_dsp();
         let ui = self.ui();
@@ -4268,27 +4545,96 @@ impl App {
 
     fn refresh_history(&self) {
         let ui = self.ui();
-        ui.set_can_undo(self.hist.can_undo());
-        ui.set_can_redo(self.hist.can_redo());
+        // AMP mode shows the patch only
+        let rig = |can: bool| !self.hw && can;
+        ui.set_can_undo(self.hist.can_undo() || rig(self.rack.history.can_undo()));
+        ui.set_can_redo(self.hist.can_redo() || rig(self.rack.history.can_redo()));
+    }
+
+    /// Stamp for a step that is recorded now.
+    fn stamp(&mut self) -> u64 {
+        if let Some(j) = self.joint {
+            return j;
+        }
+        self.step += 1;
+        self.step
+    }
+
+    /// Everything `f` changes, in the patch and in the PC rig, is one undo step.
+    fn jointly(&mut self, f: impl FnOnce(&mut App)) {
+        if self.joint.is_some() {
+            return f(self);
+        }
+        self.hist.end_gesture();
+        self.rack.history.end_gesture();
+        self.step += 1;
+        self.joint = Some(self.step);
+        f(self);
+        self.joint = None;
+        self.hist.end_gesture();
+        self.rack.history.end_gesture();
+    }
+
+    /// One of the panel's amp types.
+    fn pick_family(&mut self, f: i32) {
+        self.put_voicing(None);
+        let var = self.ui().get_ed_amp_var();
+        let at = self.panel.amp_type;
+        if self.edit.model() == AmpModel::Gen3 {
+            // Gen 3: six types, VARIATION is a switch of its own
+            let Some(&t) = GEN3_AMP_FAMILY.get(f as usize) else {
+                return;
+            };
+            self.set_param(at, t);
+            self.refresh_editor();
+            self.after_edit();
+            return;
+        }
+        let Some(&(_, n, vv)) = AMP_PANEL.get(f as usize) else {
+            return;
+        };
+        self.set_param(at, if var { vv } else { n });
+        self.set_status_byte(0, f as u8);
+        self.set_status_byte(12, var as u8);
+        self.refresh_editor();
+        self.after_edit();
     }
 
     /// Undo (`redo == false`) or redo one edit step: the whole patch comes back, the amp gets it in one go.
+    /// In PC mode the step may be one of the PC rig, or both when one gesture changed both.
     fn history_step(&mut self, redo: bool) {
+        self.audition_end();
         if self.sel.is_none() {
             return;
         }
-        let got = if redo {
-            self.hist.redo(&self.edit)
-        } else {
-            self.hist.undo(&self.edit)
+        let patch = self.hist.next_stamp(redo);
+        let rig = (!self.hw)
+            .then(|| self.rack.history.next_stamp(redo))
+            .flatten();
+        let next = match (patch, rig) {
+            (Some(a), Some(b)) => Some(if redo { a.min(b) } else { a.max(b) }),
+            (a, b) => a.or(b),
         };
-        let Some(p) = got else { return };
-        self.edit = p;
-        if self.is_live() {
-            self.dev.send(Cmd::Audition(Box::new(self.edit.clone())));
+        if next.is_none() {
+            return;
         }
-        self.refresh_editor();
-        self.after_edit();
+        if patch == next {
+            let got = if redo {
+                self.hist.redo(&self.edit)
+            } else {
+                self.hist.undo(&self.edit)
+            };
+            let Some(p) = got else { return };
+            self.edit = p;
+            if self.is_live() {
+                self.dev.send(Cmd::Audition(Box::new(self.edit.clone())));
+            }
+            self.refresh_editor();
+            self.after_edit();
+        }
+        if rig == next {
+            self.rig_step(redo);
+        }
         if self.insp.is_some() {
             self.refresh_inspector();
         }
@@ -4310,11 +4656,11 @@ impl App {
     fn refresh_import_hint(&self) {
         let dirs = find_bts_dirs();
         let hint = if dirs.is_empty() && cfg!(windows) {
-            "No BOSS Tone Studio library found in %LOCALAPPDATA%\\Roland. Enter a .tsl file / folder below.".to_string()
+            "No BOSS Tone Studio library found in %LOCALAPPDATA%\\Roland. Enter a .haze or .tsl file / folder below.".to_string()
         } else if dirs.is_empty() && cfg!(target_os = "macos") {
-            "No BOSS Tone Studio library found in ~/Library/Application Support/Roland or on a mounted Windows volume. Enter a .tsl file / folder below.".to_string()
+            "No BOSS Tone Studio library found in ~/Library/Application Support/Roland or on a mounted Windows volume. Enter a .haze or .tsl file / folder below.".to_string()
         } else if dirs.is_empty() {
-            "No mounted Windows partition with BOSS Tone Studio found. Mount it (e.g. udisksctl mount -b /dev/nvme0n1p3) or enter a .tsl file / folder below.".to_string()
+            "No mounted Windows partition with BOSS Tone Studio found. Mount it (e.g. udisksctl mount -b /dev/nvme0n1p3) or enter a .haze or .tsl file / folder below.".to_string()
         } else {
             format!(
                 "Found a BOSS Tone Studio library:\n{}\nImport is idempotent: duplicates are merged, importing again never doubles anything.",
@@ -4386,6 +4732,7 @@ impl App {
 
     fn on_device(&mut self, e: Event) {
         match e {
+            Event::PortsChanged => self.midi_ports(),
             Event::Connected {
                 port,
                 identity,
@@ -4562,6 +4909,8 @@ impl App {
     fn import_path(&mut self, path: &str) {
         let path = path.trim();
         let p = PathBuf::from(shellexpand(path));
+        // files the imported PC presets play
+        let mut assets = vec![];
         let res = if p.is_dir() && p.join("ID_LIST").exists() {
             self.lib.import_bts_pref_dir(&p)
         } else if p.is_dir() {
@@ -4570,11 +4919,18 @@ impl App {
                 .map(|r| r.flatten().map(|e| e.path()).collect())
                 .unwrap_or_default();
             files.sort();
-            for f in files
-                .into_iter()
-                .filter(|f| f.extension().is_some_and(|x| x.eq_ignore_ascii_case("tsl")))
-            {
-                if let Ok(r) = self.lib.import_tsl_file(&f) {
+            for f in files {
+                let r = if is_haze(&f) {
+                    self.lib.import_haze_file(&f).map(|(r, a)| {
+                        assets.extend(a);
+                        r
+                    })
+                } else if f.extension().is_some_and(|x| x.eq_ignore_ascii_case("tsl")) {
+                    self.lib.import_tsl_file(&f)
+                } else {
+                    continue;
+                };
+                if let Ok(r) = r {
                     total.setlists += r.setlists;
                     total.patches += r.patches;
                     total.new_tones += r.new_tones;
@@ -4582,18 +4938,28 @@ impl App {
                 }
             }
             Ok(total)
+        } else if is_haze(&p) {
+            self.lib.import_haze_file(&p).map(|(r, a)| {
+                assets = a;
+                r
+            })
         } else {
             self.lib.import_tsl_file(&p)
         };
         match res {
             Ok(r) => {
-                self.toast(
-                    format!(
-                        "Import: {} setlists, {} patches, {} new presets, {} duplicates merged",
-                        r.setlists, r.patches, r.new_tones, r.duplicates
-                    ),
-                    false,
+                let missing = missing_assets(self.lib.root(), &assets);
+                let mut text = format!(
+                    "Import: {} setlists, {} patches, {} new presets, {} duplicates merged",
+                    r.setlists, r.patches, r.new_tones, r.duplicates
                 );
+                if let Some(first) = missing.first() {
+                    text += &format!(". Missing here: {first}");
+                    if missing.len() > 1 {
+                        text += &format!(" and {} more", missing.len() - 1);
+                    }
+                }
+                self.toast(text, !missing.is_empty());
                 self.refresh_nav();
                 self.refresh_list();
             }
@@ -4601,15 +4967,62 @@ impl App {
         }
     }
 
-    fn export(&mut self, name: &str, ids: Vec<String>) {
-        let dir = export_dir();
-        let path = dir.join(format!("{}.tsl", safe_file_name(name)));
-        let r = std::fs::create_dir_all(&dir).and_then(|_| self.lib.export_tsl(name, &ids, &path));
-        match r {
-            Ok(()) => self.toast(format!("Saved {}", path.display()), false),
-            Err(e) => self.toast(format!("Export failed: {e}"), true),
-        }
+    /// Exports the open preset to `path`; the number of presets in the library.
+    #[cfg(test)]
+    pub(crate) fn export_for_test(&mut self, path: &std::path::Path) -> usize {
+        let id = self.sel.clone().expect("an open preset");
+        self.lib.export_haze("Test", &[id], path).unwrap();
+        self.lib.tones.len()
     }
+
+    /// Writes `ids` into the export folder, once per extension.
+    fn export(&mut self, name: &str, ids: Vec<String>, formats: &[&str]) {
+        let dir = export_dir();
+        let mut saved = vec![];
+        for ext in formats {
+            let path = dir.join(format!("{}.{ext}", safe_file_name(name)));
+            let r = std::fs::create_dir_all(&dir).and_then(|_| {
+                if is_haze(&path) {
+                    self.lib.export_haze(name, &ids, &path)
+                } else {
+                    self.lib.export_tsl(name, &ids, &path)
+                }
+            });
+            match r {
+                Ok(()) => saved.push(path.display().to_string()),
+                Err(e) => {
+                    let done = saved.iter().map(|p| format!(". Saved {p}"));
+                    let done: String = done.collect();
+                    return self.toast(format!("Export to .{ext} failed: {e}{done}"), true);
+                }
+            }
+        }
+        self.toast(format!("Saved {}", saved.join(" and ")), false);
+    }
+}
+
+fn is_haze(p: &std::path::Path) -> bool {
+    p.extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case(katana_core::preset::EXTENSION))
+}
+
+/// The files of imported presets that this library does not have.
+pub(crate) fn missing_assets(
+    root: &std::path::Path,
+    assets: &[katana_core::preset::Asset],
+) -> Vec<String> {
+    assets
+        .iter()
+        .filter(|(kind, name)| {
+            let dir = if kind == "nam" {
+                crate::irlib::nam_dir(root)
+            } else {
+                crate::irlib::dir(root)
+            };
+            !haze_dsp::stock::available(&dir.join(name))
+        })
+        .map(|(_, name)| name.clone())
+        .collect()
 }
 
 /// Two-letter tile label: initials of the first two words, else the first two characters.
@@ -5071,6 +5484,14 @@ pub fn dsp_params() -> Arc<haze_dsp::Params> {
     })
 }
 
+/// What the open preset adds in the PC engine besides its settings.
+#[cfg(test)]
+pub fn pc_commands(fs: f32, params: &haze_dsp::Params) -> Vec<haze_dsp::Cmd> {
+    let app = APP.with(|a| a.borrow().clone()).expect("app installed");
+    let app = app.borrow();
+    app.pc_commands(fs, params)
+}
+
 /// Snapshot fixture: light `midi` on the neck as if the tuner heard it.
 pub(crate) fn fake_neck_note(midi: i32) {
     with_app(|a| {
@@ -5129,14 +5550,10 @@ fn bind(ui: &MainWindow) {
         with_app(|a| {
             if a.has_unsaved() {
                 a.pending_nav = Some(Pending::Close);
+                a.ui().set_unsaved_takes(false);
                 a.ui().set_show_unsaved(true);
             } else {
-                // after this callback returns: hiding inside close-requested would race its own answer
-                Timer::single_shot(Duration::ZERO, || {
-                    with_app(|a| {
-                        let _ = a.ui().hide();
-                    })
-                });
+                a.close_window();
             }
         });
         slint::CloseRequestResponse::KeepWindowShown
@@ -5166,29 +5583,8 @@ fn bind(ui: &MainWindow) {
         })
     });
     ui.on_amp_family(|f| {
-        with_app(|a| {
-            a.dsp_voicing = None;
-            let var = a.ui().get_ed_amp_var();
-            let at = a.panel.amp_type;
-            if a.edit.model() == AmpModel::Gen3 {
-                // Gen 3: six types, VARIATION is a switch of its own
-                let Some(&t) = GEN3_AMP_FAMILY.get(f as usize) else {
-                    return;
-                };
-                a.set_param(at, t);
-                a.refresh_editor();
-                a.after_edit();
-                return;
-            }
-            let Some(&(_, n, vv)) = AMP_PANEL.get(f as usize) else {
-                return;
-            };
-            a.set_param(at, if var { vv } else { n });
-            a.set_status_byte(0, f as u8);
-            a.set_status_byte(12, var as u8);
-            a.refresh_editor();
-            a.after_edit();
-        })
+        // the type goes to the patch, a PC amp picked before it leaves the rig: one step
+        with_app(|a| a.jointly(|a| a.pick_family(f)))
     });
     ui.on_amp_variation(|var| {
         with_app(|a| {
@@ -5220,13 +5616,36 @@ fn bind(ui: &MainWindow) {
                 return;
             };
             // the inspector always shows a block: clicking the open one keeps it (and its tab)
+            a.stage = pc_chain::Stage::Block;
             if a.insp != Some(n) {
                 a.insp = Some(n);
                 a.insp_section = 0;
                 a.refresh_inspector();
+            } else {
+                a.refresh_chain();
             }
         })
     });
+    ui.on_slot_clicked(|k, i, sec| with_app(|a| a.slot_clicked(k, i, sec)));
+    ui.on_slot_toggled(|k, i, sec| with_app(|a| a.slot_toggled(k, i, sec)));
+    ui.on_chain_over(|item, x, row, inside| {
+        let mut spot = crate::DropSpot::default();
+        with_app(|a| spot = a.chain_over(&item, x, row, inside));
+        spot
+    });
+    ui.on_chain_drop(|item, x, row, inside| {
+        let mut spot = crate::DropSpot::default();
+        with_app(|a| spot = a.chain_drop(&item, x, row, inside));
+        spot
+    });
+    ui.on_chain_drag_cancel(|| with_app(|a| a.chain_drag_cancel()));
+    ui.on_chain_place(|item, target, pre| with_app(|a| a.chain_place(&item, &target, pre)));
+    ui.on_slot_action(|op, item| with_app(|a| a.slot_action(op.as_str(), &item)));
+    ui.on_gear_action(|op, i| with_app(|a| a.gear_action(op.as_str(), i)));
+    ui.on_gear_audition(|item, target| with_app(|a| a.gear_audition(&item, target)));
+    ui.on_gear_audition_stop(|| with_app(|a| a.audition_end()));
+    ui.on_gear_favourite(|item| with_app(|a| a.gear_favourite(&item)));
+    ui.on_gear_search(|q, favs| with_app(|a| a.gear_search(q.as_str(), favs)));
     ui.on_pedal_toggled(|i| {
         with_app(|a| {
             let Some(n) = a.layout.get(i as usize).copied() else {
@@ -5250,29 +5669,41 @@ fn bind(ui: &MainWindow) {
     });
     ui.on_insp_toggle(|on| {
         with_app(|a| {
-            if let Some(n) = a.insp {
-                a.set_node_on(n, on);
-            }
+            a.insp_edit(false, |a| {
+                if let Some(n) = a.insp {
+                    a.set_node_on(n, on);
+                }
+            })
         })
     });
     ui.on_insp_variant_picked(|c| {
         with_app(|a| {
-            if let Some(n) = a.insp {
-                a.set_node_variant(n, c as usize);
-            }
+            a.insp_edit(false, |a| {
+                if let Some(n) = a.insp {
+                    a.set_node_variant(n, c as usize);
+                }
+            })
         })
     });
     ui.on_insp_type_picked(|v| {
         with_app(|a| {
-            if let Some(n) = a.insp {
-                a.set_node_type(n, v as i16);
-            }
+            a.insp_edit(false, |a| {
+                if let Some(n) = a.insp {
+                    a.set_node_type(n, v as i16);
+                }
+            })
         })
     });
     ui.on_eq_position(|post| {
         with_app(|a| {
+            if a.hw || a.sel.is_none() {
+                return;
+            }
+            if a.rack.rig.order.is_some() {
+                return a.eq_to_side(post);
+            }
             let mut routing = a.routing();
-            if a.hw || a.sel.is_none() || routing.eq_post == post {
+            if routing.eq_post == post {
                 return;
             }
             routing.eq_post = post;
@@ -5325,16 +5756,19 @@ fn bind(ui: &MainWindow) {
     });
     ui.on_popup_picked(|v| with_app(|a| {
         match a.popup.take() {
-            Some(Popup::Param(r)) => {
+            Some(Popup::Param(r)) => a.insp_edit(false, |a| {
                 a.set_param(r, v as i16);
-                a.refresh_editor();
+                // a copy's values are not on the board
+                if !a.in_twin {
+                    a.refresh_editor();
+                }
                 a.after_edit();
-            }
-            Some(Popup::Type) => {
+            }),
+            Some(Popup::Type) => a.insp_edit(false, |a| {
                 if let Some(n) = a.insp {
                     a.set_node_type(n, v as i16);
                 }
-            }
+            }),
             Some(Popup::AudioIn(list)) => {
                 let d = if v == 0 { None } else { list.get(v as usize - 1).cloned() };
                 a.audio_cfg.input = d.as_ref().map(|d| d.id.clone());
@@ -5424,24 +5858,26 @@ fn bind(ui: &MainWindow) {
     ui.on_pedal_knob_step(|i, k, d| with_app(|a| a.pedal_knob(i as usize, k as usize, None, d)));
     ui.on_insp_param(|i, v| {
         with_app(|a| {
-            let Some(r) = a.insp_rows.get(i as usize).copied() else {
-                return;
-            };
-            if a.edit.get(r) == v as i16 {
-                return;
-            }
-            a.set_param(r, v as i16);
-            let ui = a.ui();
-            let m = ui.get_insp_params();
-            if let Some(mut row) = m.row_data(i as usize) {
-                row.value = v;
-                row.display = s(param_text(r.param, v as i16));
-                m.set_row_data(i as usize, row);
-            }
-            if let Some(n) = a.insp {
-                a.refresh_pedal(n);
-            }
-            a.after_edit();
+            a.insp_edit(true, |a| {
+                let Some(r) = a.insp_rows.get(i as usize).copied() else {
+                    return;
+                };
+                if a.edit.get(r) == v as i16 {
+                    return;
+                }
+                a.set_param(r, v as i16);
+                let ui = a.ui();
+                let m = ui.get_insp_params();
+                if let Some(mut row) = m.row_data(i as usize) {
+                    row.value = v;
+                    row.display = s(param_text(r.param, v as i16));
+                    m.set_row_data(i as usize, row);
+                }
+                if let Some(n) = a.insp {
+                    a.refresh_pedal(n);
+                }
+                a.after_edit();
+            })
         })
     });
     ui.on_rename(|n| {
@@ -5546,7 +5982,9 @@ fn bind(ui: &MainWindow) {
                 a.toast("Space plays the DI loop or the looper in PC mode", false);
                 return;
             }
-            if a.ui().get_page() == 6 {
+            if a.ui().get_page() == 8 {
+                a.recorder_space();
+            } else if a.ui().get_page() == 6 {
                 a.loop_action(0);
             } else {
                 let on = !a.di_on;
@@ -5555,6 +5993,10 @@ fn bind(ui: &MainWindow) {
         })
     });
     ui.on_loop_action(|x| with_app(|a| a.loop_action(x)));
+    studio::wire(ui);
+    ui.on_click_toggled(|| with_app(|a| a.toggle_click()));
+    ui.on_gain_set(|what, v| with_app(|a| a.set_gain((what == "out") as usize, v)));
+    ui.on_gain_done(|| with_app(|a| a.save_ui()));
     ui.on_drum_toggled(|on| {
         with_app(|a| {
             a.dsp.set(haze_dsp::P::DrumOn, on as i32 as f32);
@@ -5577,8 +6019,18 @@ fn bind(ui: &MainWindow) {
     });
     ui.on_user_copy(|| with_app(|a| a.practice(|c| c.copy_to_user())));
     ui.on_user_clear(|| with_app(|a| a.practice(|c| c.users[c.slot] = [0; 8])));
-    ui.on_drum_cell(|r, st, v| {
-        with_app(|a| a.practice(|c| c.cell(r.max(0) as usize, st.max(0) as usize, v)))
+    ui.on_groove_edit(|| with_app(|a| a.practice(|c| c.copy_to_free())));
+    ui.on_drum_paint(|r, from, to, v| {
+        with_app(|a| {
+            a.practice(|c| {
+                c.paint(
+                    r.max(0) as usize,
+                    from.max(0) as usize,
+                    to.max(0) as usize,
+                    v.clamp(0, 3) as u32,
+                )
+            })
+        })
     });
     ui.on_mix_set(|ch, v| {
         with_app(|a| {
@@ -5668,8 +6120,7 @@ fn bind(ui: &MainWindow) {
     }
     ui.on_dsp_voicing_picked(|v| {
         with_app(|a| {
-            a.dsp_voicing = Some(v);
-            a.sync_dsp();
+            a.put_voicing(Some(v));
         })
     });
     ui.on_ab_picked(|i| with_app(|a| a.ab_pick(i)));
@@ -5713,6 +6164,8 @@ fn bind(ui: &MainWindow) {
     ui.on_tuner_mute_toggled(|on| with_app(|a| a.set_tuner_mute(on)));
     ui.on_asset_action(|op, k, p| with_app(|a| a.asset_action(op.as_str(), k, p.as_str())));
     ui.on_dual_action(|op, v| with_app(|a| a.dual_action(op.as_str(), v)));
+    ui.on_split_action(|op, v| with_app(|a| a.split_action(op.as_str(), v)));
+    ui.on_match_action(|op, text| with_app(|a| a.tone_match_action(op.as_str(), text.as_str())));
     ui.on_cab_action(|op, v| with_app(|a| a.cab_action(op.as_str(), v)));
     ui.on_rack_action(|op, i, v| with_app(|a| a.rack_action(op.as_str(), i, v)));
     ui.on_pcfx_toggled(|card| {
@@ -5788,6 +6241,13 @@ fn bind(ui: &MainWindow) {
             a.ui().set_nav_selected(s(&a.nav_sel));
             a.ui().set_page(page);
             a.refresh_list();
+            // these two read the page to know whether they are on screen
+            if page == 8 {
+                a.studio_frame();
+            }
+            if page == 9 {
+                a.midi_ports();
+            }
         })
     });
     // ◀ ▶ in the preset header: step through amp channels in AMP mode, or collection presets otherwise
@@ -5933,7 +6393,16 @@ fn bind(ui: &MainWindow) {
             if a.amp_model == Some(AmpModel::Gen3) {
                 p = katana_core::convert::mk2_to_gen3(&p).0;
             }
-            match a.lib.add_patch(p, "Haze starter rig", t.blurb) {
+            let studio = t.studio();
+            // what such a rig adds plays in the PC engine only
+            let to_pc = studio.is_some() && a.hw;
+            if to_pc {
+                a.set_mode(false);
+            }
+            match a
+                .lib
+                .add_with_studio(p, "Haze starter rig", t.blurb, studio)
+            {
                 Ok((id, new)) => {
                     a.nav_sel = "all".into();
                     a.ui().set_nav_selected(s("all"));
@@ -5943,7 +6412,8 @@ fn bind(ui: &MainWindow) {
                     a.ui().set_page(0);
                     a.toast(
                         if new {
-                            format!("“{}” added to your library", t.name)
+                            let mode = if to_pc { " · switched to PC mode" } else { "" };
+                            format!("“{}” added to your library{mode}", t.name)
                         } else {
                             format!("“{}” is already in your library", t.name)
                         },
@@ -6070,18 +6540,20 @@ fn bind(ui: &MainWindow) {
             }
         })
     });
-    ui.on_insp_delay_sync(|ms| with_app(|a| a.delay_sync(ms)));
+    ui.on_insp_delay_sync(|ms| with_app(|a| a.insp_edit(false, |a| a.delay_sync(ms))));
     ui.on_undo(|| with_app(|a| a.history_step(false)));
     ui.on_redo(|| with_app(|a| a.history_step(true)));
     ui.on_revert(|| {
         with_app(|a| {
-            a.edit = a.saved.clone();
-            a.rack_action("revert", 0, 0);
-            if a.is_live() {
-                a.dev.send(Cmd::Audition(Box::new(a.edit.clone())));
-            }
-            a.refresh_editor();
-            a.after_edit();
+            a.jointly(|a| {
+                a.edit = a.saved.clone();
+                if a.is_live() {
+                    a.dev.send(Cmd::Audition(Box::new(a.edit.clone())));
+                }
+                a.refresh_editor();
+                a.after_edit();
+                a.rack_action("revert", 0, 0);
+            });
         })
     });
     ui.on_delete_tone(|| {
@@ -6097,11 +6569,11 @@ fn bind(ui: &MainWindow) {
             }
         })
     });
-    ui.on_export_tone(|| {
+    ui.on_export_tone(|haze| {
         with_app(|a| {
             if let Some(id) = a.sel.clone() {
                 let name = a.edit.name();
-                a.export(&name, vec![id]);
+                a.export(&name, vec![id], if haze { &["haze"] } else { &["tsl"] });
             }
         })
     });
@@ -6109,7 +6581,10 @@ fn bind(ui: &MainWindow) {
         with_app(|a| {
             let title = a.ui().get_nav_title().to_string();
             let ids = a.visible.clone();
-            a.export(&title, ids);
+            // PC presets go out whole beside the file for BOSS Tone Studio
+            let haze = (ids.iter()).any(|i| a.lib.tone(i).is_some_and(|t| t.studio.is_some()));
+            let formats: &[&str] = if haze { &["haze", "tsl"] } else { &["tsl"] };
+            a.export(&title, ids, formats);
         })
     });
     ui.on_write_slot(|slot| {
@@ -6324,7 +6799,11 @@ pub fn start_update_check() {
 pub fn shutdown() {
     let app = APP.with(|a| a.borrow_mut().take());
     if let Some(app) = app {
-        app.borrow().dev.send(Cmd::Shutdown);
+        let mut a = app.borrow_mut();
+        a.engine = None;
+        a.takes_finish();
+        a.dev.send(Cmd::Shutdown);
+        drop(a);
         std::thread::sleep(Duration::from_millis(60));
     }
 }

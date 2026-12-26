@@ -1,7 +1,8 @@
 //! The second amp branch: its own drive, amp (modelled, NAM capture or clean DI) and cabinet,
 //! mixed with the main path where the signal turns stereo. Built off the audio thread.
-use crate::blocks::{Amp, Drive};
-use crate::conv::{builtin_cab, level_by_band, load_wav, Convolver, IrSpectrum};
+use crate::blocks::{sag_of, Amp, Drive, VOICINGS};
+use crate::conv::{builtin_cab, cab_of, level_by_band, load_wav, CabShape, Cabinet, IrSpectrum};
+use crate::desk::{Console, Desk};
 use crate::filters::{DelayLine, Smooth};
 use crate::nam::NamAmp;
 use serde::{Deserialize, Serialize};
@@ -10,12 +11,12 @@ use std::path::Path;
 /// Room for the longest user delay (5 ms) plus resampler latency, at 192 kHz.
 pub(crate) const MAX_ALIGN: usize = 1024;
 /// A clean branch carries instrument level; the amps leave theirs about 20 dB hotter.
-const DI_GAIN: f32 = 10.0;
+pub(crate) const DI_GAIN: f32 = 10.0;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
-    /// -1: clean DI, 0..=6: modelled amp voicing (`blocks::VOICINGS`)
+    /// -1: clean DI, 0 and up: modelled amp voicing (`blocks::VOICINGS`)
     pub voicing: i32,
     /// 0..=100
     pub gain: i32,
@@ -62,7 +63,7 @@ impl Settings {
     pub const LEVEL: (i32, i32) = (-24, 6);
     pub const PAN: (i32, i32) = (-100, 100);
     pub const DELAY: (i32, i32) = (0, 500);
-    pub const VOICING: (i32, i32) = (-1, 6);
+    pub const VOICING: (i32, i32) = (-1, VOICINGS.len() as i32 - 1);
 
     pub fn valid(&self) -> bool {
         let within = |v, r: (i32, i32)| (r.0..=r.1).contains(&v);
@@ -104,8 +105,11 @@ pub struct Branch {
     amp: Amp,
     nam: Option<NamAmp>,
     drive: Drive,
-    cab: Option<Convolver>,
+    cab: Option<Cabinet>,
+    desk: Console,
     align: DelayLine,
+    /// what the desk puts between left and right, delayed like the rest
+    align_side: DelayLine,
     /// A left, A right, B left, B right
     gains: [Smooth; 4],
 }
@@ -119,26 +123,25 @@ impl Branch {
         nam: Option<NamAmp>,
         ir: Option<&Path>,
     ) -> Self {
+        Self::shaped(fs, settings, audible, nam, ir, &CabShape::default())
+    }
+
+    /// [`Branch::new`] with the cabinet as its mics hear it.
+    pub fn shaped(
+        fs: f32,
+        settings: Settings,
+        audible: [bool; 2],
+        nam: Option<NamAmp>,
+        ir: Option<&Path>,
+        shape: &CabShape,
+    ) -> Self {
         assert!(settings.valid());
-        let user = ir.and_then(|p| {
-            let mut x = load_wav(p, fs, Some(8192)).ok()?;
-            level_by_band(&mut x, fs);
-            Some(x)
-        });
         let full_rig = nam.as_ref().is_some_and(NamAmp::full_rig);
-        // the same cabinet the main path picks for this voicing
-        let built_in = (nam.is_some() || settings.voicing >= 0).then(|| {
-            let kind = match settings.voicing {
-                0 => 0,
-                1 | 2 => 1,
-                _ => 2,
-            };
-            builtin_cab(kind, fs)
-        });
-        let cab = (!full_rig)
-            .then(|| user.or(built_in))
+        let (cab, second) = (!full_rig)
+            .then(|| Self::response(fs, &settings, nam.is_some(), ir, shape))
             .flatten()
-            .map(|x| Convolver::new(Box::new(IrSpectrum::new(&x, "B"))));
+            .unzip();
+        let cab = cab.map(|x| Cabinet::single(fs, Box::new(x)));
         let mut b = Self {
             fs,
             settings,
@@ -147,11 +150,78 @@ impl Branch {
             nam,
             drive: Drive::new(fs),
             cab,
+            desk: Console::new(
+                fs,
+                Cabinet::single(fs, Box::new(IrSpectrum::new(&[0.0], ""))),
+            ),
             align: DelayLine::new(MAX_ALIGN),
+            align_side: DelayLine::new(MAX_ALIGN),
             gains: [0.0; 4].map(|v| Smooth::new(v, 20.0, fs)),
         };
         b.gains = b.targets().map(|v| Smooth::new(v, 20.0, fs));
-        b
+        b.with_desk(shape.desk, second.flatten(), shape.solo)
+    }
+
+    /// Off the audio thread: the response of the branch's cabinet and the one of mic B of its desk
+    /// ([`CabShape::pair`]), None for a branch without a cabinet (the clean DI with no IR). `capture`: a NAM model plays in place of the amp.
+    pub fn response(
+        fs: f32,
+        settings: &Settings,
+        capture: bool,
+        ir: Option<&Path>,
+        shape: &CabShape,
+    ) -> Option<(IrSpectrum, Option<IrSpectrum>)> {
+        let user = ir.and_then(|p| {
+            let mut x = load_wav(p, fs, Some(8192)).ok()?;
+            level_by_band(&mut x, fs);
+            Some(x)
+        });
+        // the same cabinet the main path picks for this voicing
+        let built_in =
+            (capture || settings.voicing >= 0).then(|| builtin_cab(cab_of(settings.voicing), fs));
+        let x = user.or(built_in)?;
+        let (a, b) = shape.pair(&x, fs);
+        let b = b.map(|b| IrSpectrum::new(&b, "B2"));
+        Some((IrSpectrum::new(&a, "B"), b))
+    }
+
+    /// Play another response, faded in. Returns the one to free: the replaced one, or `ir`
+    /// itself on a branch without a cabinet.
+    pub(crate) fn set_cab(&mut self, ir: Box<IrSpectrum>) -> Box<IrSpectrum> {
+        match &mut self.cab {
+            Some(c) => c.replace(0, ir),
+            None => ir,
+        }
+    }
+
+    /// Mic 2 of the desk hears the cabinet through this response.
+    pub(crate) fn set_cab_b(&mut self, ir: Box<IrSpectrum>) -> Box<IrSpectrum> {
+        self.desk.b.replace(0, ir)
+    }
+
+    /// The desk behind the cabinet. A branch without a cabinet has none.
+    pub fn set_desk(&mut self, desk: Option<Desk>, second: bool, solo: u8) {
+        self.desk
+            .set(desk.filter(|_| self.cab.is_some()), second, solo);
+    }
+
+    /// [`Branch::set_desk`] before the branch goes to the engine, with what mic 2 hears.
+    pub fn with_desk(mut self, desk: Option<Desk>, b: Option<IrSpectrum>, solo: u8) -> Self {
+        let second = b.is_some();
+        if let Some(b) = b {
+            self.set_cab_b(Box::new(b));
+        }
+        self.set_desk(desk, second, solo);
+        self
+    }
+
+    /// Once per buffer.
+    pub(crate) fn begin(&mut self) {
+        self.desk.begin(0);
+    }
+
+    pub(crate) fn desk_peaks(&self) -> &[f32; crate::desk::PEAKS] {
+        &self.desk.peaks
     }
 
     fn targets(&self) -> [f32; 4] {
@@ -176,7 +246,14 @@ impl Branch {
     }
 
     /// One sample through branch B. `extra` is what the main path is late by.
-    pub(crate) fn tick(&mut self, x: f32, extra: f32) -> f32 {
+    pub(crate) fn tick(&mut self, x: f32, extra: f32) -> (f32, f32) {
+        let y = self.head(x);
+        self.cabinet(y, extra)
+    }
+
+    /// The first half of [`Branch::tick`]: the drive and the amp.
+    pub(crate) fn head(&mut self, x: f32) -> f32 {
+        self.desk.dry(x);
         let s = self.settings;
         let k = |v: i32| v as f32 * 0.01;
         let x = if s.drive > 0 {
@@ -185,7 +262,7 @@ impl Branch {
             x
         };
         let (gain, volume) = (k(s.gain), k(s.volume));
-        let mut y = match self.nam.as_mut() {
+        match self.nam.as_mut() {
             Some(n) => n.tick(x * (4.0 * gain - 2.0).exp2()) * n.trim * (4.0 * volume * volume),
             None if s.voicing < 0 => x * DI_GAIN * (4.0 * volume * volume),
             None => self.amp.tick(
@@ -198,27 +275,37 @@ impl Branch {
                 0.5,
                 0.5,
                 volume,
-                if s.voicing >= 3 { 0.45 } else { 0.25 },
+                sag_of(s.voicing),
             ),
-        };
-        if let Some(c) = self.cab.as_mut() {
-            y = c.tick(y);
         }
-        if s.invert {
-            y = -y;
-        }
-        self.align.push(y);
-        let late = extra + s.delay as f32 * 1e-5 * self.fs;
-        self.align.read(late.min((MAX_ALIGN - 2) as f32))
     }
 
-    /// Mix the stereo main path with B's sample. Returns (left, right, |A|, |B|).
-    pub(crate) fn mix(&mut self, l: f32, r: f32, b: f32) -> (f32, f32, f32, f32) {
+    /// The second half: cabinet and its desk, polarity and delay. The middle and the side.
+    pub(crate) fn cabinet(&mut self, mut y: f32, extra: f32) -> (f32, f32) {
+        let s = self.settings;
+        let mut side = 0.0;
+        let late = self.latency();
+        if let Some(c) = self.cab.as_mut() {
+            let speaker = c.tick(y);
+            (y, side) = self.desk.tick(y, speaker, late);
+        }
+        if s.invert {
+            (y, side) = (-y, -side);
+        }
+        self.align.push(y);
+        self.align_side.push(side);
+        let late = extra + s.delay as f32 * 1e-5 * self.fs;
+        let late = late.min((MAX_ALIGN - 2) as f32);
+        (self.align.read(late), self.align_side.read(late))
+    }
+
+    /// Mix the stereo main path with B's sides. Returns (left, right, |A|, |B|).
+    pub(crate) fn mix_wide(&mut self, l: f32, r: f32, (b, c): (f32, f32)) -> (f32, f32, f32, f32) {
         let t = self.targets();
         let [al, ar, bl, br]: [f32; 4] = std::array::from_fn(|i| self.gains[i].next(t[i]));
         let a_peak = (l * al).abs().max((r * ar).abs());
-        let b_peak = (b * bl).abs().max((b * br).abs());
-        (l * al + b * bl, r * ar + b * br, a_peak, b_peak)
+        let b_peak = (b * bl).abs().max((c * br).abs());
+        (l * al + b * bl, r * ar + c * br, a_peak, b_peak)
     }
 }
 

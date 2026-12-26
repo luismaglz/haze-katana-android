@@ -1,14 +1,14 @@
-// Practice page: a strip that always shows tempo (with tap), drum start / stop, the looper's main
-// button and the cab IR, then one tab at a time: Drums (grooves, 16-step grid for four user
-// grooves, kit feel), Looper, Trainer, Mixer (guitar, loop, drum bus, kit voices) and Sound (cab
-// IR and DI source). Runs on the PC engine; settings stay editable when it does not run. Values
-// come from Rust (`practice.rs`): fader positions, dB texts, meters at 30 Hz while the Mixer tab
-// shows. Only the shown tab exists (`if`), and nothing here animates on its own.
+// Practice page: gear on the boards of the stage. Jam is the tab to play on: drum machine, looper
+// pedal, tuner with levels and speed trainer side by side, every key of it also on the keyboard
+// (main.slint). The other tabs are for setting up: Drums (16-step grid for four user grooves, kit
+// feel), Mixer (guitar, loop, drum bus, kit voices) and Sound (cab IR and DI source), under a unit
+// with tempo, drum start / stop and the looper.
+// Runs on the PC engine; settings stay editable when it does not run. Values come from Rust
+// (`practice.rs`): fader positions, dB texts, meters at 30 Hz while Jam or the Mixer shows. Only the
+// shown tab exists (`if`), and nothing here animates on its own.
 import { T } from "theme.slint";
-import { ScrollView } from "std-widgets.slint";
-import { Btn, BrowserItem } from "widgets.slint";
-import { Pick } from "parts.slint";
-import { Lamp, Silk } from "gear.slint";
+import { Photo, Part } from "photo.slint";
+import { Ink, Unit, Inset, Print, KeyCap, PadKey, EraseKey, Slide, Dial, Meter, FaderH, FaderV, Stomp } from "practice-gear.slint";
 
 /// One mixer channel. `pos` is the fader 0..1 (gain (pos/0.71)², so 0.71 is 0 dB).
 export struct MixCh {
@@ -28,368 +28,206 @@ export struct DrumRow {
     cells: [int],
 }
 
-component Caption inherits Text {
-    color: T.text-3;
-    font-size: 11px;
-    vertical-alignment: center;
-}
 
-
-/// On/off pill switch.
-component Switch inherits Rectangle {
-    in property <bool> on;
-    in property <color> hue: T.accent;
-    callback toggled;
-    width: 46px;
-    height: 24px;
-    border-radius: T.r-card;
-    background: on ? hue.with-alpha(0.85) : T.well;
-    border-width: 1px;
-    border-color: on ? hue : T.line-hi;
-    Rectangle {
-        x: root.on ? parent.width - self.width - 3px : 3px;
-        width: 18px;
-        height: 18px;
-        border-radius: T.r;
-        background: root.on ? T.ill-ffffff : T.text-3;
-        animate x { duration: 120ms; }
+/// Tempo by drag up / down or scroll, over the number.
+component BpmDrag inherits TouchArea {
+    in property <int> bpm;
+    callback changed-to(int);
+    property <length> start-y;
+    property <int> start-bpm;
+    mouse-cursor: ns-resize;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down {
+            self.start-y = self.mouse-y;
+            self.start-bpm = root.bpm;
+        }
     }
-    TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.toggled(); }
+    moved => {
+        if self.pressed {
+            root.changed-to(self.start-bpm + round((self.start-y - self.mouse-y) / 4px));
+        }
+    }
+    scroll-event(e) => {
+        root.changed-to(root.bpm + (e.delta-y > 0 ? 1 : -1));
+        accept
     }
 }
 
-/// ‹ value › stepper.
-component Stepper inherits HorizontalLayout {
-    in property <string> label;
-    in property <string> value;
-    callback down;
-    callback up;
-    spacing: 6px;
-    Text {
-        width: 52px;
-        text: root.label;
-        color: T.text-2;
-        font-size: 11px;
-        font-weight: 600;
-        vertical-alignment: center;
-    }
-    Btn {
-        compact: true;
-        text: "‹"; height: 28px; clicked => { root.down(); } }
-    Rectangle {
-        horizontal-stretch: 1;
-        min-width: 70px;
-        height: 28px;
-        border-radius: T.r;
-        background: T.well;
-        border-width: 1px;
-        border-color: T.line;
-        Text {
-            text: root.value;
-            color: T.text;
-            font-family: T.mono;
-            font-size: 13px;
-            font-weight: 700;
-        }
-    }
-    Btn {
-        compact: true;
-        text: "›"; height: 28px; clicked => { root.up(); } }
-}
-
-/// Horizontal fader 0..1 with its value text (kit feel).
-component HFader inherits HorizontalLayout {
-    in property <string> label;
-    in property <float> value;
-    in property <string> text;
-    /// value the fader snaps back to on double-click
-    in property <float> home;
-    in property <bool> centred;
-    callback moved(float);
-    spacing: 8px;
-    Text {
-        width: 66px;
-        text: root.label;
-        color: T.text-2;
-        font-size: 11px;
-        font-weight: 600;
-        vertical-alignment: center;
-    }
-    Rectangle {
-        horizontal-stretch: 1;
-        height: 26px;
-        Rectangle {
-            height: 6px;
-            border-radius: 3px;
-            background: T.well;
-            Rectangle {
-                x: root.centred ? parent.width * min(0.5, clamp(root.value, 0, 1)) : 0;
-                width: parent.width * abs(clamp(root.value, 0, 1) - (root.centred ? 0.5 : 0));
-                background: T.accent;
-                border-radius: 3px;
-            }
-        }
-        Rectangle {
-            x: (parent.width - self.width) * clamp(root.value, 0, 1);
-            width: 14px;
-            height: 20px;
-            border-radius: 3px;
-            background: @linear-gradient(180deg, #fff4e1, #ad9f8d, #e1d6c3);
-            border-width: 1px;
-            border-color: ta.has-hover ? T.accent : #635c52;
-            Rectangle { width: 2px; height: 12px; background: #4a4136; }
-        }
-        ta := TouchArea {
-            mouse-cursor: ew-resize;
-            pointer-event(e) => {
-                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                    root.moved(clamp(self.mouse-x / self.width, 0, 1));
-                }
-            }
-            moved => {
-                if self.pressed {
-                    root.moved(clamp(self.mouse-x / self.width, 0, 1));
-                }
-            }
-            double-clicked => { root.moved(root.home); }
-            scroll-event(e) => {
-                root.moved(clamp(root.value + (e.delta-y > 0 ? 0.02 : -0.02), 0, 1));
-                accept
-            }
-        }
-    }
-    Text {
-        width: 56px;
-        text: root.text;
-        font-family: T.mono;
-        font-size: 12px;
-        color: T.text;
-        horizontal-alignment: right;
-        vertical-alignment: center;
+/// Beat lamps in a pane: the downbeat (and the middle of 6/8) in the accent colour.
+component Beats inherits Rectangle {
+    in property <int> count;
+    in property <int> now;
+    in property <int> steps;
+    in property <int> group;
+    in property <bool> running;
+    in property <length> lamp: 26px;
+    width: count * (lamp + 8px) - 8px;
+    height: 10px;
+    for b in root.count: Rectangle {
+        x: b * (root.lamp + 8px);
+        width: root.lamp;
+        height: parent.height;
+        border-radius: 3px;
+        property <bool> big: mod(b * root.steps, root.group) == 0;
+        property <bool> on: root.running && b == root.now;
+        background: on ? (big ? T.accent : Ink.cream) : big ? T.accent.with-alpha(0.2) : #ffffff18;
     }
 }
 
-/// Mixer channel strip: name, dB, a vertical fader with the channel's meter, mute.
-component Strip inherits Rectangle {
+/// One step of the drum grid: dark, glowing (ghost), lit, bright (accent).
+component Cell inherits Rectangle {
+    in property <int> v;
+    in property <bool> now;
+    in property <bool> hot;
+    in property <color> ink;
+    min-width: 14px;
+    min-height: 14px;
+    Image {
+        x: -10px;
+        y: -10px;
+        width: parent.width + 20px;
+        height: parent.height + 20px;
+        source: Photo.pad(root.ink, root.v == 3 ? 1 : root.v == 2 ? 0.62 : root.v == 1 ? 0.3 : root.hot ? 0.14 : 0, root.width, root.height, 1px / 1phx);
+    }
+    if root.now || root.hot: Rectangle { border-radius: 7px; border-width: 2px; border-color: root.now ? #fff5dc : #fff5dc66; }
+}
+
+/// Bus level on the Jam tab: mute, name, fader with the meter above it, dB.
+component Level inherits Rectangle {
     in property <MixCh> ch;
-    in property <color> hue: T.accent;
     callback moved(float);
     callback reset;
     callback mute;
-    width: 54px;
-    border-radius: 6px;
-    background: @linear-gradient(180deg, #302e2b, #121211);
-    border-width: 1px;
-    border-color: T.edge;
-    VerticalLayout {
-        padding-top: 10px;
-        padding-bottom: 6px;
-        spacing: 7px;
+    height: 56px;
+    PadKey {
+        x: 0;
+        width: 46px;
+        height: 40px;
+        text: "M";
+        hue: T.led-red;
+        active: root.ch.mute;
+        clicked => { root.mute(); }
+    }
+    Print { x: 60px; width: 54px; text: root.ch.name; letter-spacing: 0.3px; font-size: 12.5px; overflow: elide; }
+    FaderH {
+        x: 112px;
+        y: 8px;
+        width: parent.width - 164px;
+        value: root.ch.pos;
+        muted: root.ch.mute;
+        moved(v) => { root.moved(v); }
+        reset => { root.reset(); }
+    }
+    Meter {
+        x: 127px;
+        y: 2px;
+        width: parent.width - 194px;
+        height: 4px;
+        count: 24;
+        level: root.ch.peak;
+    }
+    Text {
+        x: parent.width - self.width;
+        width: 46px;
+        text: root.ch.mute ? "MUTE" : root.ch.db;
+        color: root.ch.mute ? T.led-red : Ink.cream;
+        font-family: T.mono;
+        font-size: 12.5px;
+        font-weight: 700;
+        horizontal-alignment: right;
+    }
+}
+
+/// Mixer channel: name and dB behind glass, fader and meter, mute.
+component Strip inherits Rectangle {
+    in property <MixCh> ch;
+    in property <color> hue;
+    callback moved(float);
+    callback reset;
+    callback mute;
+    horizontal-stretch: 1;
+    min-width: 84px;
+    preferred-width: 0px;
+    property <length> mid: self.width / 2 - (root.ch.meter ? 9px : 0px);
+    Inset {
+        glass: true;
+        x: 8px;
+        y: 4px;
+        width: parent.width - 16px;
+        height: 50px;
         Text {
+            y: 7px;
+            width: parent.width;
             text: root.ch.name;
-            color: root.ch.mute ? T.text-3 : T.text;
+            color: root.ch.mute ? Ink.faint : Ink.cream;
             font-family: T.display;
-            font-size: 11px;
+            font-size: 12.5px;
             font-weight: 700;
-            letter-spacing: 0.5px;
             horizontal-alignment: center;
             overflow: elide;
         }
         Text {
+            y: 26px;
+            width: parent.width;
             text: root.ch.mute ? "MUTE" : root.ch.db;
-            color: root.ch.mute ? T.led-red : T.text-2;
+            color: root.ch.mute ? T.led-red : root.hue;
             font-family: T.mono;
-            font-size: 10px;
+            font-size: 13px;
+            font-weight: 700;
             horizontal-alignment: center;
         }
-        track := Rectangle {
-            vertical-stretch: 1;
-            min-height: 80px;
-            property <length> thumb: 14px;
-            property <length> travel: self.height - thumb;
-            // 0 dB mark
-            Rectangle {
-                x: 6px;
-                y: (1 - 0.71) * track.travel + track.thumb / 2;
-                width: parent.width - 12px;
-                height: 1px;
-                background: T.line-hi;
-            }
-            // fader slot
-            Rectangle {
-                x: (parent.width - 6px) / 2 - (root.ch.meter ? 6px : 0px);
-                y: track.thumb / 2;
-                width: 6px;
-                height: track.travel;
-                border-radius: T.r-sm;
-                background: T.well;
-                border-width: 1px;
-                border-color: T.line;
-                Rectangle {
-                    y: parent.height * (1 - clamp(root.ch.pos, 0, 1));
-                    height: parent.height * clamp(root.ch.pos, 0, 1);
-                    border-radius: T.r-sm;
-                    background: root.ch.mute ? T.text-off : root.hue.with-alpha(0.55);
-                }
-            }
-            // meter: green → yellow → red over the top 12 dB
-            if root.ch.meter: Rectangle {
-                x: (parent.width - 6px) / 2 + 8px;
-                y: track.thumb / 2;
-                width: 5px;
-                height: track.travel;
-                border-radius: T.r-xs;
-                background: T.well;
-                Rectangle {
-                    y: parent.height * (1 - clamp(root.ch.peak, 0, 1));
-                    height: parent.height * clamp(root.ch.peak, 0, 1);
-                    border-radius: T.r-xs;
-                    background: root.ch.peak > 0.95 ? T.led-red : root.ch.peak > 0.8 ? T.led-yellow : T.led-green;
-                }
-            }
-            // fader cap
-            Rectangle {
-                x: (parent.width - 34px) / 2 - (root.ch.meter ? 6px : 0px);
-                y: (1 - clamp(root.ch.pos, 0, 1)) * track.travel;
-                width: 34px;
-                height: track.thumb;
-                border-radius: T.r-sm;
-                background: T.hover;
-                border-width: 1px;
-                border-color: fta.pressed || fta.has-hover ? root.hue : T.edge-hi;
-                Rectangle {
-                    y: (parent.height - 2px) / 2;
-                    height: 2px;
-                    x: 5px;
-                    width: parent.width - 10px;
-                    background: root.ch.mute ? T.text-3 : root.hue;
-                }
-            }
-            fta := TouchArea {
-                mouse-cursor: ns-resize;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                        root.moved(clamp(1 - (self.mouse-y - track.thumb / 2) / track.travel, 0, 1));
-                    }
-                }
-                moved => {
-                    if self.pressed {
-                        root.moved(clamp(1 - (self.mouse-y - track.thumb / 2) / track.travel, 0, 1));
-                    }
-                }
-                double-clicked => { root.reset(); }
-                scroll-event(e) => {
-                    root.moved(clamp(root.ch.pos + (e.delta-y > 0 ? 0.02 : -0.02), 0, 1));
-                    accept
-                }
-            }
-        }
-        Rectangle {
-            height: 24px;
-            border-radius: T.r-sm;
-            background: root.ch.mute ? T.led-red.with-alpha(0.2) : mta.has-hover ? T.hover : T.panel-hi;
-            border-width: 1px;
-            border-color: root.ch.mute ? T.led-red.with-alpha(0.6) : T.fill-hover;
-            Text {
-                text: "M";
-                color: root.ch.mute ? T.led-red : T.text-2;
-                font-family: T.display;
-                font-size: 11px;
-                font-weight: 700;
-            }
-            mta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.mute(); }
-            }
-        }
+    }
+    fader := FaderV {
+        x: round((root.mid - 32px) / 1px) * 1px;
+        y: 68px;
+        height: parent.height - 68px - 60px;
+        value: root.ch.pos;
+        muted: root.ch.mute;
+        hue: root.hue;
+        moved(v) => { root.moved(v); }
+        reset => { root.reset(); }
+    }
+    if root.ch.meter: Meter {
+        x: root.mid + 38px;
+        y: fader.y + 32px;
+        width: 7px;
+        height: fader.height - 64px;
+        upright: true;
+        count: 30;
+        level: root.ch.peak;
+    }
+    PadKey {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 48px;
+        width: min(parent.width - 20px, 100px);
+        height: 44px;
+        text: "MUTE";
+        font-size: 11.5px;
+        hue: T.led-red;
+        active: root.ch.mute;
+        clicked => { root.mute(); }
     }
 }
 
-/// One step of the drum grid.
-component Cell inherits Rectangle {
-    in property <int> v;
-    in property <bool> now;
-    in property <bool> beat;
-    in property <bool> edit;
-    callback cycle;
-    callback clear;
-    min-width: 14px;
-    min-height: 14px;
-    in property <color> ink;
-    in property <bool> alternate;
-    border-radius: 5px;
-    background: v == 3 ? ink.brighter(0.25) : v == 2 ? ink.with-alpha(0.82) : v == 1 ? ink.with-alpha(0.28)
-        : ta.has-hover && edit ? #514d47 : now ? #4b4842 : alternate ? #302f2e : #242423;
-    border-width: now ? 2px : 1px;
-    border-color: now ? #fff5dc : v > 0 ? ink : beat ? T.edge-hi : T.edge;
-    if root.v > 0: HorizontalLayout {
-        alignment: center;
-        spacing: 3px;
-        for i in root.v: VerticalLayout {
-            alignment: center;
-            Rectangle { width: 3px; height: 8px; border-radius: 1px; background: root.v == 1 ? root.ink : #151413b0; }
-        }
-    }
-    ta := TouchArea {
-        enabled: root.edit;
-        mouse-cursor: pointer;
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down {
-                if e.button == PointerEventButton.left {
-                    root.cycle();
-                } else if e.button == PointerEventButton.right {
-                    root.clear();
-                }
-            }
-        }
-    }
-}
-
-
-/// Labelled on/off row: title, one line of help, the switch on the right.
-component Option inherits HorizontalLayout {
-    in property <string> title;
-    in property <string> help;
-    in property <bool> on;
-    in property <color> hue: T.accent;
-    callback toggled;
-    spacing: 16px;
-    VerticalLayout {
-        horizontal-stretch: 1;
-        alignment: center;
-        spacing: 3px;
-        Text {
-            text: root.title;
-            color: T.text;
-            font-size: 13px;
-            font-weight: 600;
-        }
-        Text {
-            text: root.help;
-            color: T.text-3;
-            font-size: 12px;
-            wrap: word-wrap;
-        }
-    }
+/// Why nothing sounds, and the key that fixes it.
+component EngineOff inherits HorizontalLayout {
+    callback request;
+    spacing: 14px;
+    Print { text: T.hw ? "Needs PC mode" : "Audio stopped"; letter-spacing: 0.2px; font-size: 13px; }
     VerticalLayout {
         alignment: center;
-        Switch {
-            on: root.on;
-            hue: root.hue;
-            toggled => { root.toggled(); }
+        PadKey {
+            width: 124px;
+            height: 38px;
+            text: T.hw ? "Switch to PC" : "Start audio";
+            hue: T.cyan;
+            inviting: true;
+            clicked => { root.request(); }
         }
     }
 }
 
-/// Thin vertical divider for the top strip.
-component VRule inherits Rectangle {
-    width: 1px;
-    background: T.line;
-}
-
-export component PracticePage inherits VerticalLayout {
+export component PracticePage inherits Rectangle {
     in property <bool> engine;
     callback focus-keys;
     // looper: 0 empty, 1 rec, 2 play, 3 dub, 4 stopped
@@ -435,21 +273,28 @@ export component PracticePage inherits VerticalLayout {
     in property <int> kit-swing;
     in property <int> kit-human: 30;
     in property <int> kit-fills: 2;
+    in property <string> tuner-note;
+    in property <float> tuner-cents;
+    in property <bool> tuner-active;
     in property <string> ir-name;
     in property <string> di-name;
-    /// shown tab: 0 Drums, 1 Looper, 2 Trainer, 3 Mixer, 4 Sound (kept in practice.conf)
+    /// shown tab: 0 Jam, 1 Drums, 2 Mixer, 3 Sound (kept in practice.conf)
     in property <int> tab;
     callback tab-picked(int);
     callback loop-action(int);
     callback drum-toggled(bool);
     callback drum-pattern-picked(int);
+    /// −1 / +1: the groove before / after
+    callback groove-step(int);
     callback user-slot-picked(int);
     callback user-len-picked(int);
     /// copy the shown preset into the current user slot and play it
     callback user-copy();
     callback user-clear();
-    /// row, step, value (−1 cycles rest → normal → accent → ghost → rest)
-    callback drum-cell(int, int, int);
+    /// copy the shown preset into the first free user slot; with none free it stays a preset
+    callback groove-edit();
+    /// row, first and last step, value: 0 rest, 1 ghost, 2 normal, 3 accent
+    callback drum-paint(int, int, int, int);
     callback bpm-changed(int);
     callback tap();
     callback time-sig-picked(int);
@@ -475,10 +320,21 @@ export component PracticePage inherits VerticalLayout {
 
     property <bool> user: drum-pattern >= 15;
     property <bool> confirm-pattern;
+    /// Drums: what a click on the grid puts there, and whether the list of presets is open
+    property <int> stroke: 2;
+    property <bool> presets-open;
+    property <length> dial: root.roomy ? 58px : 46px;
+    function edit-copy() {
+        root.groove-edit();
+        if !root.user { root.confirm-pattern = true; }
+    }
+    /// Jam: the list of grooves is open
+    property <bool> grooves-open;
+    /// room for larger keys
+    property <bool> roomy: root.height > 760px;
     changed drum-pattern => { confirm-pattern = false; }
     changed user-slot => { confirm-pattern = false; }
     changed tab => { confirm-pattern = false; }
-    property <int> increments: ceil(max(0, trainer-target - bpm) / max(1, trainer-step));
     property <int> beats: max(1, floor(bar-len / max(1, beat-steps)));
     property <int> beat-now: floor(drum-step / max(1, beat-steps));
     property <color> loop-c: tstate == 1 || loop-wait > 0 ? T.led-red : tstate == 3 ? T.led-yellow : tstate == 2 ? T.led-green : T.text-3;
@@ -487,266 +343,385 @@ export component PracticePage inherits VerticalLayout {
     property <string> loop-label: loop-wait == 2 ? "COUNT-IN…" : loop-wait == 1 ? "WAITING FOR BAR…"
         : tstate == 0 ? "●  RECORD" : tstate == 1 || tstate == 3 ? "▶  PLAY" : "●  OVERDUB";
 
+    /// what the looper does now, and what its key does next
+    property <string> loop-now: loop-wait == 2 ? "Counting in…" : loop-wait == 1 ? "Waiting for the bar…"
+        : ["Ready to record", "Recording", "Playing", "Overdubbing", "Stopped"][tstate];
+    property <string> loop-next: loop-wait > 0 ? "" : ["Press to record · 60 s max", "Press to close the loop and play", "Press to add a layer", "Press to keep the layer and play", "Press to add a layer"][tstate];
+
     // Row order follows the drum kit in practice.rs.
     property <[color]> lane: [#f69955, #ed7768, #e1bf70, #e1bf70, #72c6bc, #72c6bc, #90a5d7, #90a5d7];
-    padding-top: 10px;
-    spacing: 12px;
 
-    // ---------------------------------------------------------------- top strip: always visible
-    Rectangle {
-        height: 88px;
-        border-radius: T.r;
-        background: @linear-gradient(180deg, #2b2926, #191817);
-        border-width: 1px;
-        border-color: T.edge-hi;
-        HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 20px;
-            spacing: 18px;
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: Photo.room(true, root.width, root.height, 1px / 1phx);
+    }
 
-            // -------- tempo: − BPM + TAP, beat lamps under the number
-            HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout { alignment: center; Btn {
-                    compact: true;
-                    text: "−"; height: 40px; clicked => { root.bpm-changed(root.bpm - 1); } } }
-                // the number: scroll or drag up / down
-                Rectangle {
-                    width: 132px;
-                    border-radius: 6px;
-                    background: #100e0b;
-                    border-width: 1px;
-                    border-color: #494237;
+    // the page is as large as the window lets it be, never as large as its content asks for
+    min-height: 0px;
+    preferred-height: 0px;
+
+    // -------- Jam: everything used with the guitar in hand, on one screen
+    if root.tab == 0: HorizontalLayout {
+        padding: 16px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 18px;
+
+        // ---- drum machine: tempo, start / stop, groove
+        Unit {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 380px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 15px;
+                dial := Inset {
+                    glass: true;
+                    vertical-stretch: 1;
+                    min-height: 140px;
+                    Print { x: 16px; y: 12px; height: 20px; text: "TEMPO"; color: Ink.soft; }
+                    KeyCap { x: parent.width - self.width - 14px; y: 12px; text: "↑ ↓"; }
+                    // the numbers grow with the window: they are read from a playing distance
+                    Text {
+                        y: (parent.height - self.height) / 2 - 12px;
+                        text: root.bpm;
+                        color: root.trainer-on && root.drum-on ? T.accent-hi : T.accent;
+                        font-family: T.mono;
+                        // three digits are 1.8 em wide and stay clear of the keys at both sides
+                        font-size: clamp(min(dial.height * 0.5, (dial.width - 172px) / 1.8), 64px, 150px);
+                        font-weight: 700;
+                    }
+                    Beats {
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - 30px;
+                        count: root.beats;
+                        now: root.beat-now;
+                        steps: root.beat-steps;
+                        group: root.bar-group;
+                        running: root.drum-on;
+                    }
+                    BpmDrag { bpm: root.bpm; changed-to(b) => { root.bpm-changed(b); } }
+                    // fine steps beside the number, coarse ones below
+                    PadKey { x: 18px; y: (parent.height - self.height) / 2 - 8px; width: 54px; height: 54px; text: "−"; font-size: 24px; clicked => { root.bpm-changed(root.bpm - 1); } }
+                    PadKey { x: parent.width - 72px; y: (parent.height - self.height) / 2 - 8px; width: 54px; height: 54px; text: "+"; font-size: 24px; clicked => { root.bpm-changed(root.bpm + 1); } }
+                    // the metronome is the only groove with a time signature of its own
+                    if root.drum-pattern == 0: HorizontalLayout {
+                        x: (parent.width - self.width) / 2;
+                        y: 10px;
+                        width: 154px;
+                        height: 30px;
+                        spacing: 8px;
+                        for t[i] in ["4/4", "3/4", "6/8"]: PadKey {
+                            width: 46px;
+                            text: t;
+                            font-size: 12px;
+                            active: i == root.time-sig;
+                            clicked => { root.time-sig-picked(i); }
+                        }
+                    }
+                }
+                Inset {
                     VerticalLayout {
-                        alignment: center;
-                        spacing: 5px;
+                        padding: 18px;
+                        spacing: 14px;
+                        // the open list takes the place of the tempo keys
+                        if !root.grooves-open: HorizontalLayout {
+                            height: root.roomy ? 64px : 50px;
+                            spacing: 12px;
+                            PadKey { horizontal-stretch: 2; preferred-width: 0px; text: "−5"; font-size: 17px; clicked => { root.bpm-changed(root.bpm - 5); } }
+                            PadKey { horizontal-stretch: 3; preferred-width: 0px; text: "TAP"; font-size: 17px; clicked => { root.tap(); } }
+                            PadKey { horizontal-stretch: 2; preferred-width: 0px; text: "+5"; font-size: 17px; clicked => { root.bpm-changed(root.bpm + 5); } }
+                        }
+                        PadKey {
+                            height: root.grooves-open ? 52px : root.roomy ? 84px : 64px;
+                            text: root.drum-on ? "■  STOP DRUMS" : "▶  START DRUMS";
+                            font-size: 18px;
+                            hue: root.drum-on ? T.led-green : T.accent;
+                            active: root.drum-on;
+                            inviting: root.engine;
+                            enabled: root.engine;
+                            clicked => { root.drum-toggled(!root.drum-on); }
+                        }
+                        // the groove: one before, the list, one after
                         HorizontalLayout {
-                            alignment: center;
-                            spacing: 6px;
-                            Text {
-                                text: root.bpm;
-                                color: root.trainer-on && root.drum-on ? T.accent-hi : T.accent;
-                                font-family: T.mono;
-                                font-size: 38px;
-                                font-weight: 700;
-                                vertical-alignment: bottom;
+                            height: root.roomy && !root.grooves-open ? 64px : 50px;
+                            spacing: 12px;
+                            PadKey { width: 60px; text: "‹"; font-size: 24px; clicked => { root.groove-step(-1); } }
+                            PadKey {
+                                horizontal-stretch: 1;
+                                preferred-width: 0px;
+                                text: root.groove + (root.grooves-open ? "   ▴" : "   ▾");
+                                font-size: 18px;
+                                inviting: true;
+                                clicked => { root.grooves-open = !root.grooves-open; }
                             }
-                            VerticalLayout {
-                                alignment: end;
-                                padding-bottom: 7px;
-                                Caption { text: "BPM"; }
+                            PadKey { width: 60px; text: "›"; font-size: 24px; clicked => { root.groove-step(1); } }
+                        }
+                        // 15 presets, the four user grooves, and the way to the editor
+                        if root.grooves-open: VerticalLayout {
+                            spacing: 10px;
+                            for r in 5: HorizontalLayout {
+                                height: root.roomy ? 52px : 36px;
+                                spacing: 10px;
+                                for c in 4: PadKey {
+                                    property <int> i: r * 4 + c;
+                                    horizontal-stretch: 1;
+                                    preferred-width: 0px;
+                                    font-size: root.width < 1400px ? 11.5px : 13px;
+                                    text: i < 8 ? root.groove-names[i] : i < 15 ? root.groove-names-b[i - 8] : i < 19 ? "User " + (i - 14) : "Edit…";
+                                    active: i < 15 ? i == root.drum-pattern : i < 19 && root.user && i - 15 == root.user-slot;
+                                    clicked => {
+                                        if i < 15 { root.drum-pattern-picked(i); }
+                                        else if i < 19 { root.user-slot-picked(i - 15); }
+                                        else { root.tab-picked(1); }
+                                    }
+                                }
                             }
                         }
-                        // beat lamps: the downbeat (and the 6/8 middle) in the accent colour
-                        HorizontalLayout {
-                            alignment: center;
-                            spacing: 5px;
-                            for b in root.beats: Rectangle {
-                                width: 10px;
-                                height: 10px;
-                                border-radius: T.r-sm;
-                                property <bool> big: mod(b * root.beat-steps, root.bar-group) == 0;
-                                property <bool> on: root.drum-on && b == root.beat-now;
-                                background: on ? (big ? T.accent : T.text) : T.well;
-                                border-width: 1px;
-                                border-color: big ? T.accent.with-alpha(0.6) : T.line-hi;
-                            }
-                        }
+                    }
+                }
+            }
+        }
+
+        // ---- looper: pane and switch are one key, hit without aiming
+        Unit {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 380px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 15px;
+                pane := Inset {
+                    glass: true;
+                    vertical-stretch: 1;
+                    min-height: 164px;
+                    preferred-height: 0px;
+                    property <length> big: clamp(pane.height * 0.36, 50px, 104px);
+                    Print { x: 16px; y: 12px; height: 20px; text: "LOOPER"; color: Ink.soft; }
+                    KeyCap { x: parent.width - self.width - 14px; y: 12px; text: "Space"; }
+                    if root.engine: Text {
+                        y: parent.height * 0.42 - self.height / 2;
+                        text: root.tstate == 0 ? "0.0 s" : root.loop-time;
+                        color: root.tstate == 0 && root.loop-wait == 0 ? Ink.faint : root.loop-c;
+                        font-family: T.mono;
+                        font-size: pane.big;
+                        font-weight: 700;
+                    }
+                    if root.engine: Text {
+                        y: parent.height * 0.42 + pane.big * 0.62;
+                        text: root.loop-now;
+                        color: Ink.cream;
+                        font-family: T.pedal;
+                        font-size: 24px;
+                        font-weight: 700;
+                    }
+                    if root.engine: Text {
+                        y: parent.height - 26px;
+                        text: root.loop-next;
+                        color: Ink.soft;
+                        font-size: 13px;
                     }
                     TouchArea {
-                        mouse-cursor: ns-resize;
-                        property <length> start-y;
-                        property <int> start-bpm;
-                        pointer-event(e) => {
-                            if e.kind == PointerEventKind.down {
-                                self.start-y = self.mouse-y;
-                                self.start-bpm = root.bpm;
-                            }
-                        }
-                        moved => {
-                            if self.pressed {
-                                root.bpm-changed(self.start-bpm + round((self.start-y - self.mouse-y) / 4px));
-                            }
-                        }
-                        scroll-event(e) => {
-                            root.bpm-changed(root.bpm + (e.delta-y > 0 ? 1 : -1));
-                            accept
-                        }
-                    }
-                }
-                VerticalLayout { alignment: center; Btn {
-                    compact: true;
-                    text: "+"; height: 40px; clicked => { root.bpm-changed(root.bpm + 1); } } }
-                VerticalLayout { alignment: center; Btn {
-                    compact: true;
-                    text: "TAP"; height: 40px; width: 72px; clicked => { root.tap(); } } }
-            }
-            VerticalLayout { padding-top: 20px; padding-bottom: 20px; VRule { } }
-
-            // -------- drums: start / stop and what plays
-            HorizontalLayout {
-                spacing: 12px;
-                VerticalLayout {
-                    alignment: center;
-                    Btn {
-                        compact: true;
-                        text: root.drum-on ? "■  Stop drums" : "▶  Start drums";
-                        primary: root.engine && !root.drum-on;
-                        active: root.drum-on;
-                        tint: T.led-green;
-                        width: 120px;
-                        height: 40px;
                         enabled: root.engine;
-                        clicked => { root.drum-toggled(!root.drum-on); }
+                        mouse-cursor: root.engine ? pointer : default;
+                        clicked => { root.loop-action(0); }
+                    }
+                    if !root.engine: VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        Print { text: "Drums, looper and tuner run on the PC engine"; horizontal-alignment: center; color: Ink.soft; font-weight: 400; font-size: 13px; letter-spacing: 0px; }
+                        HorizontalLayout { alignment: center; EngineOff { request => { root.engine-request(); } } }
                     }
                 }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 3px;
-                    width: 120px;
-                    Text {
-                        text: root.groove;
-                        color: T.text;
-                        font-size: 13px;
-                        font-weight: 600;
-                        overflow: elide;
-                    }
-                    Caption {
-                        text: root.drum-pattern == 0 ? ["4/4", "3/4", "6/8"][root.time-sig] + " click" : root.bar-len + " steps";
-                    }
-                }
-            }
-            VerticalLayout { padding-top: 20px; padding-bottom: 20px; VRule { } }
-
-            // Looper has its own full-size transport.
-            if root.tab == 1: VerticalLayout {
-                alignment: center;
-                spacing: 4px;
-                Silk { text: "LOOPER"; }
-                Text { text: "Track " + (root.loop-track + 1); color: T.text; font-size: 18px; font-weight: 700; }
-            }
-            if root.tab != 1: VerticalLayout {
-                alignment: center;
-                spacing: 7px;
-                HorizontalLayout {
-                    spacing: 6px;
-                    Rectangle {
-                        width: 200px;
-                        height: 40px;
-                        border-radius: T.r;
-                        property <bool> hot: root.tstate == 1 || root.tstate == 3 || root.loop-wait > 0;
-                        background: hot ? root.loop-c.with-alpha(0.22) : lta.pressed ? T.well : lta.has-hover && root.engine ? T.hover : T.panel-hi;
-                        border-width: 1px;
-                        border-color: hot ? root.loop-c : T.fill-hover;
-                        opacity: root.engine ? 1 : 0.45;
+                Inset {
+                    vertical-stretch: 3;
+                    min-height: 330px;
+                    preferred-height: 0px;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        plate := Rectangle {
+                            vertical-stretch: 1;
+                            min-height: 160px;
+                            property <length> side: 82px;
+                            /// from the middle to the inner corner of the controls in the corners
+                            property <float> dx: max(0, (self.width / 2 - side) / 1px);
+                            property <float> dy: max(0, (self.height / 2 - 60px) / 1px);
+                            Stomp {
+                                x: (parent.width - self.width) / 2;
+                                width: min(parent.width, max(parent.width - 2 * plate.side, 2.1px * sqrt(plate.dx * plate.dx + plate.dy * plate.dy)));
+                                height: parent.height;
+                                down: sta.pressed;
+                                lit: root.engine && (root.tstate != 0 || root.loop-wait > 0);
+                                hue: root.tstate == 4 ? T.accent : root.loop-c;
+                                progress: root.loop-progress;
+                            }
+                            sta := TouchArea {
+                                enabled: root.engine;
+                                mouse-cursor: root.engine ? pointer : default;
+                                clicked => { root.loop-action(0); }
+                            }
+                            Slide { x: 0; y: 4px; width: plate.side; label: "Bar lock"; on: root.loop-sync; toggled => { root.loop-sync-toggled(!root.loop-sync); } }
+                            Slide { x: 0; y: parent.height - self.height - 4px; width: plate.side; label: "Count-in"; on: root.count-in; toggled => { root.count-in-toggled(!root.count-in); } }
+                            PadKey { x: parent.width - self.width; y: 6px; width: 74px; height: 36px; text: "Import"; font-size: 12px; enabled: root.engine; clicked => { root.loop-action(6); } }
+                            PadKey { x: parent.width - self.width; y: parent.height - self.height - 4px; width: 74px; height: 36px; text: "Export"; font-size: 12px; enabled: root.engine && root.loop-state >= 2; clicked => { root.loop-action(5); } }
+                        }
                         HorizontalLayout {
-                            padding-left: 14px;
-                            padding-right: 14px;
-                            spacing: 10px;
-                            VerticalLayout { alignment: center; Lamp { size: 11px; c: root.loop-c; lit: (root.tstate != 0 && root.tstate != 4) || root.loop-wait > 0; } }
-                            Text {
+                            height: root.roomy ? 64px : 52px;
+                            spacing: 12px;
+                            PadKey {
                                 horizontal-stretch: 1;
-                                text: root.loop-label;
-                                color: T.text;
-                                font-family: T.display;
-                                font-size: 13px;
-                                font-weight: 700;
-                                letter-spacing: 1px;
-                                vertical-alignment: center;
+                                preferred-width: 0px;
+                                font-size: 15px;
+                                text: root.loop-state == 4 && root.loop-wait == 0 ? "▶  PLAY" : "■  STOP";
+                                enabled: root.engine && (root.loop-state != 0 || root.loop-wait > 0);
+                                clicked => { root.loop-action(root.loop-state == 4 && root.loop-wait == 0 ? 2 : 1); }
                             }
-                            Text {
-                                text: root.tstate == 0 ? "" : root.loop-time;
-                                color: T.text-2;
-                                font-family: T.mono;
-                                font-size: 11px;
-                                vertical-alignment: center;
+                            PadKey {
+                                horizontal-stretch: 1;
+                                preferred-width: 0px;
+                                font-size: 15px;
+                                text: "↶  UNDO";
+                                enabled: root.engine && root.tstate >= 2;
+                                clicked => { root.loop-action(3); }
+                            }
+                            // set apart: there is no undo for it
+                            Rectangle { width: 10px; }
+                            PadKey {
+                                horizontal-stretch: 1;
+                                preferred-width: 0px;
+                                font-size: 15px;
+                                text: "✕  CLEAR";
+                                hue: T.led-red;
+                                enabled: root.engine && (root.tstate != 0 || root.loop-wait > 0);
+                                clicked => { root.loop-action(4); }
                             }
                         }
-                        lta := TouchArea {
-                            enabled: root.engine;
-                            mouse-cursor: pointer;
-                            clicked => { root.loop-action(0); }
+                        // tracks: 1 is the loop, 2 and 3 overdub on top of it with the same length
+                        HorizontalLayout {
+                            height: root.roomy ? 52px : 42px;
+                            spacing: 12px;
+                            for k in 3: PadKey {
+                                horizontal-stretch: 1;
+                                preferred-width: 0px;
+                                text: ((k == 0 ? root.loop-state : root.loop-tracks[k]) == 0 ? "○  " : "●  ") + "Track " + (k + 1);
+                                active: root.engine && root.loop-track == k;
+                                enabled: root.engine && (k == 0 || root.loop-state >= 2);
+                                clicked => { root.loop-track-picked(k); }
+                            }
                         }
-                    }
-                    Btn {
-                        text: "■";
-                        width: 36px;
-                        height: 40px;
-                        enabled: root.engine && (root.loop-state != 0 || root.loop-wait > 0);
-                        clicked => { root.loop-action(1); }
-                    }
-                    Btn {
-                        text: "✕";
-                        width: 36px;
-                        height: 40px;
-                        tint: T.led-red;
-                        enabled: root.engine && (root.tstate != 0 || root.loop-wait > 0);
-                        clicked => { root.loop-action(4); }
-                    }
-                }
-                Rectangle {
-                    height: 3px;
-                    border-radius: T.r-xs;
-                    background: T.well;
-                    Rectangle {
-                        x: 0;
-                        width: parent.width * clamp(root.loop-progress, 0, 1);
-                        border-radius: T.r-xs;
-                        background: root.tstate == 1 ? T.led-red : root.tstate == 3 ? T.led-yellow : T.accent;
                     }
                 }
             }
-            Rectangle { horizontal-stretch: 1; }
+        }
 
-            // -------- the cab IR in use; click for the Sound tab
-            if root.engine: Rectangle {
-                horizontal-stretch: 2;
-                max-width: 340px;
-                min-width: 120px;
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 4px;
-                    Silk { text: "CAB IR"; horizontal-alignment: right; }
+        // ---- tuner, levels, speed trainer
+        Unit {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 380px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 15px;
+                note := Inset {
+                    glass: true;
+                    vertical-stretch: 1;
+                    min-height: 140px;
+                    property <bool> tuned: root.tuner-active && abs(root.tuner-cents) < 3;
+                    property <int> lamp: round(clamp(root.tuner-cents, -50, 50) / 50 * 12) + 12;
+                    Print { x: 16px; y: 12px; height: 20px; text: "TUNER"; color: Ink.soft; }
                     Text {
-                        text: root.ir-name;
-                        color: cta.has-hover ? T.text : T.text-2;
-                        font-size: 13px;
-                        horizontal-alignment: right;
-                        overflow: elide;
+                        x: parent.width - self.width - 16px;
+                        y: 13px;
+                        text: !root.tuner-active ? "" : (root.tuner-cents > 0 ? "+" : "") + round(root.tuner-cents) + " ct";
+                        color: Ink.cream;
+                        font-family: T.mono;
+                        font-size: 14px;
+                    }
+                    Text {
+                        y: (parent.height - self.height) / 2 - 8px;
+                        text: root.tuner-active ? root.tuner-note : "–";
+                        color: note.tuned ? T.led-green : root.tuner-active ? Ink.cream : Ink.faint;
+                        font-family: T.mono;
+                        font-size: clamp(note.height * 0.5, 64px, 170px);
+                        font-weight: 700;
+                    }
+                    // 25 lamps over ±50 cents
+                    for i in 25: Rectangle {
+                        property <length> pitch: (note.width - 36px) / 25;
+                        x: 18px + i * pitch + 2px;
+                        y: note.height - 16px - self.height;
+                        width: pitch - 4px;
+                        height: i == 12 ? 24px : mod(i, 6) == 0 ? 18px : 12px;
+                        border-radius: 2px;
+                        property <bool> on: root.tuner-active && i == note.lamp;
+                        background: on ? (note.tuned ? T.led-green : T.accent) : i == 12 ? T.led-green.with-alpha(0.28) : #ffffff1a;
                     }
                 }
-                cta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.tab-picked(4); }
-                }
-            }
-            if !root.engine: HorizontalLayout {
-                spacing: 10px;
-                VerticalLayout { alignment: center; Lamp { size: 9px; c: T.led-yellow; lit: false; } }
-                Text {
-                    text: T.hw ? "Play through PC" : "Audio stopped";
-                    color: T.text-2;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: sw.preferred-width + 24px;
-                        height: 32px;
-                        border-radius: T.r;
-                        background: swa.has-hover ? T.cyan.with-alpha(0.22) : T.cyan.with-alpha(0.12);
-                        border-width: 1px;
-                        border-color: T.cyan.with-alpha(0.45);
-                        sw := Text {
-                            text: T.hw ? "Switch to PC" : "Start audio";
-                            color: T.cyan;
-                            font-size: 12px;
-                            font-weight: 600;
+                Inset {
+                    VerticalLayout {
+                        padding: 18px;
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        HorizontalLayout {
+                            height: 26px;
+                            Print { text: "LEVELS"; horizontal-stretch: 1; }
+                            Print { text: "double-click: 0 dB"; color: Ink.soft; font-weight: 400; letter-spacing: 0.2px; }
                         }
-                        swa := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.engine-request(); }
+                        for ch[i] in root.mix-bus: Level {
+                            ch: ch;
+                            moved(v) => { root.mix-set(i, v); }
+                            reset => { root.mix-reset(i); }
+                            mute => { root.mix-mute(i); }
+                        }
+                    }
+                }
+                Inset {
+                    VerticalLayout {
+                        padding: 18px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            height: 36px;
+                            spacing: 12px;
+                            Print { text: "SPEED TRAINER"; }
+                            Print {
+                                horizontal-stretch: 1;
+                                text: !root.trainer-on ? "off" : root.bpm >= root.trainer-target ? "at the target" : root.bpm + " → " + root.trainer-target;
+                                color: root.trainer-on ? T.amber : Ink.soft;
+                                font-family: T.mono;
+                                font-size: 14px;
+                                letter-spacing: 0px;
+                                horizontal-alignment: right;
+                                overflow: elide;
+                            }
+                            Slide { width: 64px; on: root.trainer-on; toggled => { root.trainer-toggled(!root.trainer-on); } }
+                        }
+                        // its settings matter while it is on
+                        if root.trainer-on: HorizontalLayout {
+                            alignment: space-around;
+                            Dial {
+                                size: 58px;
+                                name: "Step"; from: 1; to: 10; at: root.trainer-step;
+                                display: "+" + root.trainer-step + " BPM";
+                                changed(v) => { root.trainer-set(v, root.trainer-bars, root.trainer-target); }
+                            }
+                            Dial {
+                                size: 58px;
+                                name: "Every"; from: 1; to: 8; at: root.trainer-bars;
+                                display: root.trainer-bars + (root.trainer-bars == 1 ? " bar" : " bars");
+                                changed(v) => { root.trainer-set(root.trainer-step, v, root.trainer-target); }
+                            }
+                            Dial {
+                                size: 58px;
+                                name: "Up to"; from: 40; to: 240; at: root.trainer-target;
+                                display: root.trainer-target + " BPM";
+                                changed(v) => { root.trainer-set(root.trainer-step, root.trainer-bars, v); }
+                            }
                         }
                     }
                 }
@@ -754,607 +729,615 @@ export component PracticePage inherits VerticalLayout {
         }
     }
 
-    // ---------------------------------------------------------------- tab body: only the shown
-    // tab exists, so hidden tabs cost nothing (no grid, no meters)
-    Rectangle {
-        vertical-stretch: 1;
-        border-radius: T.r-card;
-        background: root.tab == 0 ? transparent : T.panel;
+    // ---------------------------------------------------------------- the set-up tabs: the shown one
+    // under a unit with the transport
+    if root.tab != 0: VerticalLayout {
+        padding: 16px;
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-bottom: 12px;
+        spacing: 16px;
 
-        // -------- Drums: grooves, step grid, kit feel
-        if root.tab == 0: HorizontalLayout {
-            spacing: 14px;
-            Rectangle {
-                width: 208px;
-                background: T.panel;
-                border-radius: T.r;
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 8px;
-                    Silk { height: 24px; text: "GROOVES"; vertical-alignment: center; }
-                    ScrollView {
-                        vertical-stretch: 1;
+        Unit {
+            height: 92px;
+            HorizontalLayout {
+                padding: 15px;
+                spacing: 15px;
+                // the number: scroll or drag up / down
+                Inset {
+                    glass: true;
+                    width: 178px;
+                    Text {
+                        y: 4px;
+                        text: root.bpm;
+                        color: root.trainer-on && root.drum-on ? T.accent-hi : T.accent;
+                        font-family: T.mono;
+                        font-size: 34px;
+                        font-weight: 700;
+                    }
+                    Print { x: parent.width - 42px; y: 20px; text: "BPM"; color: Ink.soft; font-size: 10.5px; }
+                    Beats {
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - 13px;
+                        height: 6px;
+                        lamp: 18px;
+                        count: root.beats;
+                        now: root.beat-now;
+                        steps: root.beat-steps;
+                        group: root.bar-group;
+                        running: root.drum-on;
+                    }
+                    BpmDrag { bpm: root.bpm; changed-to(b) => { root.bpm-changed(b); } }
+                }
+                Inset {
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        padding: 10px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        PadKey { width: 42px; text: "−"; font-size: 17px; clicked => { root.bpm-changed(root.bpm - 1); } }
+                        PadKey { width: 42px; text: "+"; font-size: 17px; clicked => { root.bpm-changed(root.bpm + 1); } }
+                        PadKey { width: 66px; text: "TAP"; clicked => { root.tap(); } }
+                        Rectangle { width: 6px; }
+                        PadKey {
+                            width: 118px;
+                            text: root.drum-on ? "■  DRUMS" : "▶  DRUMS";
+                            hue: root.drum-on ? T.led-green : T.accent;
+                            active: root.drum-on;
+                            inviting: root.engine;
+                            enabled: root.engine;
+                            clicked => { root.drum-toggled(!root.drum-on); }
+                        }
                         VerticalLayout {
-                            alignment: start;
-                            for i in 15: BrowserItem {
-                                title: i < 8 ? root.groove-names[i] : root.groove-names-b[i - 8];
-                                prefix: (i < 9 ? "0" : "") + (i + 1);
-                                active: i == root.drum-pattern;
-                                clicked => { root.drum-pattern-picked(i); }
+                            width: 92px;
+                            alignment: center;
+                            spacing: 2px;
+                            Print { text: root.groove; font-size: 13px; letter-spacing: 0px; overflow: elide; }
+                            Print {
+                                text: root.drum-pattern == 0 ? ["4/4", "3/4", "6/8"][root.time-sig] + " click" : root.bar-len + " steps";
+                                color: Ink.soft;
+                                font-weight: 400;
+                                letter-spacing: 0px;
                             }
                         }
+                        PadKey {
+                            horizontal-stretch: 4;
+                            min-width: 160px;
+                            preferred-width: 160px;
+                            max-width: 320px;
+                            text: root.loop-label;
+                            hue: root.loop-c;
+                            active: root.engine && (root.tstate == 1 || root.tstate == 3 || root.loop-wait > 0);
+                            inviting: root.engine && root.tstate == 2;
+                            enabled: root.engine;
+                            clicked => { root.loop-action(0); }
+                        }
+                        PadKey {
+                            width: 42px;
+                            text: "■";
+                            enabled: root.engine && (root.loop-state != 0 || root.loop-wait > 0);
+                            clicked => { root.loop-action(1); }
+                        }
+                        PadKey {
+                            width: 42px;
+                            text: "✕";
+                            hue: T.led-red;
+                            enabled: root.engine && (root.tstate != 0 || root.loop-wait > 0);
+                            clicked => { root.loop-action(4); }
+                        }
+                        Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                        if !root.engine: EngineOff { request => { root.engine-request(); } }
                     }
-                    Rectangle { height: 1px; background: T.edge-hi; }
-                    Silk { height: 18px; text: "MY PATTERNS"; }
+                }
+                // -------- loop time and the cab IR in use; click for the Sound tab
+                if root.engine: Inset {
+                    glass: true;
+                    width: clamp(root.width * 0.17, 200px, 300px);
+                    Text {
+                        x: 14px;
+                        y: 8px;
+                        text: root.tstate == 0 ? "–.– s" : root.loop-time;
+                        color: root.tstate == 0 ? Ink.faint : root.loop-c;
+                        font-family: T.mono;
+                        font-size: 17px;
+                        font-weight: 700;
+                    }
+                    Rectangle {
+                        x: 100px;
+                        y: 17px;
+                        width: parent.width - 114px;
+                        height: 5px;
+                        border-radius: 2.5px;
+                        background: #ffffff18;
+                        Rectangle { x: 0; width: parent.width * clamp(root.loop-progress, 0, 1); border-radius: 2.5px; background: root.tstate == 4 ? T.accent : root.loop-c; }
+                    }
+                    Text {
+                        x: 14px;
+                        y: 36px;
+                        width: parent.width - 28px;
+                        text: "IR  " + root.ir-name;
+                        color: cta.has-hover ? Ink.cream : Ink.soft;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                    cta := TouchArea { mouse-cursor: pointer; clicked => { root.tab-picked(3); } }
+                }
+            }
+        }
+
+        // -------- Drums: groove and stroke above, the steps as wide as they get, kit feel beside
+        if root.tab == 1: Unit {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 15px;
+                spacing: 15px;
+                Inset {
+                    height: 64px;
                     HorizontalLayout {
-                        spacing: 4px;
-                        for u in 4: Btn {
-                            compact: true;
-                            horizontal-stretch: 1;
+                        padding: 11px;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 8px;
+                        PadKey { width: 44px; text: "‹"; font-size: 20px; clicked => { root.groove-step(-1); } }
+                        PadKey {
+                            width: 168px;
+                            text: root.groove + (root.presets-open ? "   ▴" : "   ▾");
+                            font-size: 14px;
+                            inviting: true;
+                            clicked => { root.presets-open = !root.presets-open; }
+                        }
+                        PadKey { width: 44px; text: "›"; font-size: 20px; clicked => { root.groove-step(1); } }
+                        Rectangle { width: 10px; }
+                        for u in 4: PadKey {
+                            width: 44px;
                             text: "U" + (u + 1);
+                            tip: "Your own pattern " + (u + 1);
                             active: root.user && u == root.user-slot;
                             clicked => { root.user-slot-picked(u); }
                         }
-                    }
-                }
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-                background: T.panel;
-                border-radius: T.r;
-                VerticalLayout {
-                    padding: 18px;
-                    spacing: 14px;
-                    HorizontalLayout {
-                        height: 34px;
-                        spacing: 14px;
-                        Text {
-                            text: root.groove;
-                            color: T.text;
-                            font-size: 22px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                        Caption { text: root.bar-len + " steps"; font-size: 13px; horizontal-stretch: 1; }
-                        for l[i] in ["Ghost", "Normal", "Accent"]: HorizontalLayout {
-                            horizontal-stretch: 0;
-                            spacing: 6px;
-                            VerticalLayout {
-                                alignment: center;
-                                Cell { width: 26px; height: 18px; ink: #d7c6ad; v: i + 1; }
-                            }
-                            Caption { text: l; font-size: 12px; }
-                        }
-                    }
-                    VerticalLayout {
-                        vertical-stretch: 1;
-                        spacing: 5px;
-                        HorizontalLayout {
-                            height: 24px;
-                            spacing: 5px;
-                            Rectangle { width: 86px; }
-                            for s in root.bar-len: Rectangle {
-                                horizontal-stretch: 1;
-                                property <bool> down: mod(s, root.beat-steps) == 0;
-                                property <bool> now: root.drum-on && s == root.drum-step;
-                                border-radius: 4px;
-                                background: now ? T.accent : transparent;
-                                Text {
-                                    text: down ? (floor(s / root.beat-steps) + 1) : "·";
-                                    color: now ? T.accent-ink : down ? T.text : T.text-3;
-                                    font-family: T.mono;
-                                    font-size: 14px;
-                                    font-weight: 700;
+                        Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                        // the stroke a click puts on the grid; the lamp shows how it looks there
+                        if !root.confirm-pattern: HorizontalLayout {
+                            spacing: 8px;
+                            for l[i] in ["Ghost", "Normal", "Accent"]: PadKey {
+                                width: 100px;
+                                text: "     " + l;
+                                active: root.stroke == i + 1;
+                                clicked => { root.stroke = i + 1; }
+                                Rectangle {
+                                    x: 12px;
+                                    width: 14px;
+                                    height: 14px;
+                                    border-radius: 4px;
+                                    border-width: 1px;
+                                    border-color: #00000080;
+                                    background: #2a2927.mix(#ffd9a8, 1 - [0.35, 0.68, 1][i]);
                                 }
                             }
                         }
-                        for row[r] in root.drum-rows: HorizontalLayout {
-                            vertical-stretch: 1;
-                            spacing: 5px;
-                            Rectangle {
-                                width: 86px;
-                                Rectangle { x: 0; width: 3px; height: parent.height - 6px; background: root.lane[r]; }
-                                Text { x: 12px; text: row.name; color: T.text; font-size: 13px; font-weight: 600; }
+                        if root.confirm-pattern: Print { text: "All four are taken. Replace U" + (root.user-slot + 1) + "?"; letter-spacing: 0px; font-size: 13px; }
+                        if root.confirm-pattern: PadKey { width: 84px; text: "Cancel"; clicked => { root.confirm-pattern = false; } }
+                        if root.confirm-pattern: PadKey {
+                            width: 92px;
+                            text: "Replace";
+                            hue: T.led-red;
+                            inviting: true;
+                            clicked => { root.confirm-pattern = false; root.user-copy(); }
+                        }
+                        Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                        if !root.user: PadKey {
+                            width: 104px;
+                            text: "Edit a copy";
+                            enabled: !root.confirm-pattern;
+                            tip: "Into the first free U; a click on a step does the same";
+                            clicked => { root.edit-copy(); }
+                        }
+                        if root.user: EraseKey { width: 104px; label: "Clear all"; enabled: root.user-slot-used; confirmed => { root.user-clear(); } }
+                    }
+                }
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 15px;
+                    if root.presets-open: Inset {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+                            for r in 3: HorizontalLayout {
+                                vertical-stretch: 1;
+                                spacing: 14px;
+                                for c in 5: PadKey {
+                                    property <int> i: r * 5 + c;
+                                    horizontal-stretch: 1;
+                                    preferred-width: 0px;
+                                    max-height: 110px;
+                                    text: i < 8 ? root.groove-names[i] : root.groove-names-b[i - 8];
+                                    font-size: 16px;
+                                    active: i == root.drum-pattern;
+                                    clicked => { root.presets-open = false; root.drum-pattern-picked(i); }
+                                }
                             }
+                        }
+                    }
+                    // the steps stand in groups, one per beat
+                    if !root.presets-open: grid := Inset {
+                        horizontal-stretch: 1;
+                        min-height: 200px;
+                        property <length> left: 112px;
+                        property <length> gap: root.roomy ? 10px : 8px;
+                        property <length> beat-gap: 14px;
+                        property <int> per: max(1, root.beat-steps);
+                        property <int> groups: max(1, ceil(root.bar-len / per));
+                        property <length> cw: floor((self.width - left - 16px - (root.bar-len - 1) * gap - (groups - 1) * beat-gap) / root.bar-len / 1px) * 1px;
+                        property <length> line: (self.height - 50px) / max(1, root.drum-rows.length);
+                        pure function at(s: int) -> length {
+                            return grid.left + s * (grid.cw + grid.gap) + floor(s / grid.per) * grid.beat-gap;
+                        }
+                        // the gaps belong to the steps beside them: nothing between two keys is dead
+                        pure function step-at(x: length) -> int {
+                            return clamp(grid.group(x) * grid.per + clamp(floor((x - grid.at(grid.group(x) * grid.per) + grid.gap / 2) / (grid.cw + grid.gap)), 0, grid.per - 1), 0, root.bar-len - 1);
+                        }
+                        pure function group(x: length) -> int {
+                            return clamp(floor((x - grid.left + (grid.gap + grid.beat-gap) / 2) / (grid.per * (grid.cw + grid.gap) + grid.beat-gap)), 0, grid.groups - 1);
+                        }
+                        pure function row-at(y: length) -> int {
+                            return clamp(floor((y - 40px) / grid.line), 0, root.drum-rows.length - 1);
+                        }
+                        property <bool> over: touch.has-hover && touch.mouse-x > left - 8px && touch.mouse-y > 40px;
+                        property <int> hot-row: painting ? paint-row : over ? row-at(touch.mouse-y) : -1;
+                        property <int> hot-step: over || painting ? step-at(touch.mouse-x) : -1;
+                        // a stroke stays in the row it began in and does the same to every step it passes
+                        property <bool> painting;
+                        property <int> paint-row;
+                        property <int> paint-step;
+                        property <int> paint-value;
+                        for s in root.bar-len: Rectangle {
+                            property <bool> down: mod(s, root.beat-steps) == 0;
+                            property <bool> now: root.drum-on && s == root.drum-step;
+                            x: grid.at(s);
+                            y: 12px;
+                            width: grid.cw;
+                            height: 22px;
+                            border-radius: 4px;
+                            background: now ? T.accent : transparent;
+                            Text {
+                                text: down ? (floor(s / root.beat-steps) + 1) : "·";
+                                color: now ? T.accent-ink : down ? Ink.cream : Ink.faint;
+                                font-family: T.mono;
+                                font-size: 15px;
+                                font-weight: 700;
+                            }
+                        }
+                        for row[r] in root.drum-rows: Rectangle {
+                            x: 0;
+                            y: 40px + r * grid.line;
+                            width: grid.width;
+                            height: grid.line;
+                            Rectangle { x: 16px; width: 4px; height: parent.height - 14px; border-radius: 2px; background: root.lane[r]; }
+                            Print { x: 30px; text: row.name; font-size: 14px; letter-spacing: 0px; color: r == grid.hot-row ? Ink.cream : Ink.cream.with-alpha(0.8); }
                             for c[s] in row.cells: Cell {
-                                horizontal-stretch: 1;
+                                x: grid.at(s);
+                                y: round(grid.gap / 2px) * 1px;
+                                width: grid.cw;
+                                height: floor((grid.line - grid.gap) / 1px) * 1px;
                                 v: c;
                                 ink: root.lane[r];
                                 now: root.drum-on && s == root.drum-step;
-                                beat: mod(s, root.beat-steps) == 0;
-                                alternate: mod(floor(s / root.beat-steps), 2) == 0;
-                                edit: root.user;
-                                cycle => { root.drum-cell(r, s, -1); }
-                                clear => { root.drum-cell(r, s, 0); }
+                                hot: r == grid.hot-row && s == grid.hot-step;
                             }
                         }
-                    }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        if root.confirm-pattern: HorizontalLayout {
-                            spacing: 8px;
-                            horizontal-stretch: 0;
-                            Caption { text: (root.user ? "Clear U" : "Replace U") + (root.user-slot + 1) + "?"; }
-                            Btn { compact: true; text: "Cancel"; clicked => { root.confirm-pattern = false; } }
-                            Btn {
-                                compact: true;
-                                danger: true;
-                                text: root.user ? "Clear" : "Replace";
-                                clicked => {
-                                    root.confirm-pattern = false;
-                                    if root.user { root.user-clear(); } else { root.user-copy(); }
+                        touch := TouchArea {
+                            mouse-cursor: grid.over ? pointer : default;
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down && grid.over && (e.button == PointerEventButton.left || e.button == PointerEventButton.right) {
+                                    grid.paint-row = grid.row-at(self.mouse-y);
+                                    grid.paint-step = grid.step-at(self.mouse-x);
+                                    // the same stroke again takes the step away
+                                    grid.paint-value = e.button == PointerEventButton.right || root.drum-rows[grid.paint-row].cells[grid.paint-step] == root.stroke ? 0 : root.stroke;
+                                    if !root.user { root.edit-copy(); }
+                                    if root.user {
+                                        grid.painting = true;
+                                        root.drum-paint(grid.paint-row, grid.paint-step, grid.paint-step, grid.paint-value);
+                                    }
+                                } else if e.kind == PointerEventKind.move && grid.painting {
+                                    if grid.step-at(self.mouse-x) != grid.paint-step {
+                                        root.drum-paint(grid.paint-row, grid.paint-step, grid.step-at(self.mouse-x), grid.paint-value);
+                                        grid.paint-step = grid.step-at(self.mouse-x);
+                                    }
+                                } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                                    grid.painting = false;
                                 }
                             }
                         }
-                        if !root.confirm-pattern && !root.user: Btn {
-                            compact: true;
-                            text: "Edit copy in U" + (root.user-slot + 1);
-                            tint: T.amber;
-                            clicked => {
-                                if root.user-slot-used { root.confirm-pattern = true; } else { root.user-copy(); }
-                            }
-                        }
-                        if !root.confirm-pattern && root.user: Btn {
-                            compact: true;
-                            text: "12 steps"; active: root.user-len == 12; clicked => { root.user-len-picked(12); } }
-                        if !root.confirm-pattern && root.user: Btn {
-                            compact: true;
-                            text: "16 steps"; active: root.user-len == 16; clicked => { root.user-len-picked(16); } }
-                        // Keep the destructive confirmation outside the original click target.
-                        if !root.confirm-pattern && root.user: Rectangle { width: 42px; }
-                        if !root.confirm-pattern && root.user: Btn {
-                            compact: true;
-                            text: "Clear pattern";
-                            enabled: root.user-slot-used;
-                            clicked => { root.confirm-pattern = true; }
-                        }
-                        Rectangle { width: 12px; }
-                        // metronome time signature (the Metronome preset only)
-                        if !root.confirm-pattern && root.drum-pattern == 0: HorizontalLayout {
-                            spacing: 6px;
-                            for t[i] in ["4/4", "3/4", "6/8"]: Btn {
-                            compact: true;
-                            text: t;
-                            active: i == root.time-sig && root.drum-pattern == 0;
-                            enabled: root.drum-pattern == 0;
-                            clicked => { root.time-sig-picked(i); }
-                        }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                        Caption { text: "Fill every"; }
-                        for f[i] in ["OFF", "8", "4", "2"]: Btn {
-                            compact: true;
-                            text: f;
-                            active: i == root.kit-fills;
-                            clicked => { root.kit-set(4, i); }
-                        }
-                        Caption { text: "bars"; }
                     }
-                    Rectangle { height: 1px; background: T.edge-hi; }
-                    // kit feel
-                    HorizontalLayout {
-                        spacing: 28px;
+                    Inset {
+                        width: 216px;
                         VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 8px;
-                            HFader {
-                                label: "TUNE";
-                                value: (root.kit-tune + 6) / 12;
-                                home: 0.5;
-                                centred: true;
-                                text: (root.kit-tune > 0 ? "+" : "") + root.kit-tune + " st";
-                                moved(v) => { root.kit-set(0, round(v * 12 - 6)); }
+                            padding: 14px;
+                            spacing: root.roomy ? 14px : 8px;
+                            alignment: space-between;
+                            HorizontalLayout {
+                                alignment: space-around;
+                                Dial {
+                                    size: root.dial;
+                                    name: "Swing"; at: root.kit-swing;
+                                    display: root.kit-swing + " %";
+                                    changed(v) => { root.kit-set(2, v); }
+                                }
+                                Dial {
+                                    size: root.dial;
+                                    name: "Humanise"; at: root.kit-human;
+                                    display: root.kit-human + " %";
+                                    changed(v) => { root.kit-set(3, v); }
+                                }
                             }
-                            HFader {
-                                label: "DECAY";
-                                value: (root.kit-decay - 40) / 160;
-                                home: 0.375;
-                                text: root.kit-decay + " %";
-                                moved(v) => { root.kit-set(1, round(40 + v * 160)); }
+                            HorizontalLayout {
+                                alignment: space-around;
+                                Dial {
+                                    size: root.dial;
+                                    name: "Tune"; from: -6; to: 6; at: root.kit-tune;
+                                    display: (root.kit-tune > 0 ? "+" : "") + root.kit-tune + " st";
+                                    changed(v) => { root.kit-set(0, v); }
+                                }
+                                Dial {
+                                    size: root.dial;
+                                    name: "Decay"; from: 40; to: 200; at: root.kit-decay;
+                                    display: root.kit-decay + " %";
+                                    changed(v) => { root.kit-set(1, v); }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 6px;
+                                Print { height: 18px; text: "FILL EVERY … BARS"; }
+                                HorizontalLayout {
+                                    height: 38px;
+                                    spacing: 7px;
+                                    for f[i] in ["Off", "8", "4", "2"]: PadKey {
+                                        horizontal-stretch: 1;
+                                        preferred-width: 0px;
+                                        text: f;
+                                        active: i == root.kit-fills;
+                                        clicked => { root.kit-set(4, i); }
+                                    }
+                                }
+                            }
+                            // a preset has the length it was written in, the metronome its time signature
+                            VerticalLayout {
+                                spacing: 6px;
+                                Print { height: 18px; text: root.drum-pattern == 0 ? "TIME SIGNATURE" : "STEPS IN A BAR"; }
+                                HorizontalLayout {
+                                    height: 38px;
+                                    spacing: 7px;
+                                    if root.drum-pattern != 0: HorizontalLayout {
+                                        spacing: 7px;
+                                        for n in [12, 16]: PadKey {
+                                            horizontal-stretch: 1;
+                                            preferred-width: 0px;
+                                            text: n;
+                                            enabled: root.user;
+                                            active: n == root.bar-len;
+                                            clicked => { root.user-len-picked(n); }
+                                        }
+                                    }
+                                    if root.drum-pattern == 0: HorizontalLayout {
+                                        spacing: 7px;
+                                        for t[i] in ["4/4", "3/4", "6/8"]: PadKey {
+                                            horizontal-stretch: 1;
+                                            preferred-width: 0px;
+                                            text: t;
+                                            active: i == root.time-sig;
+                                            clicked => { root.time-sig-picked(i); }
+                                        }
+                                    }
+                                }
                             }
                         }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 8px;
-                            HFader {
-                                label: "SWING";
-                                value: root.kit-swing / 100;
-                                home: 0;
-                                text: root.kit-swing + " %";
-                                moved(v) => { root.kit-set(2, round(v * 100)); }
-                            }
-                            HFader {
-                                label: "HUMANISE";
-                                value: root.kit-human / 100;
-                                home: 0.3;
-                                text: root.kit-human + " %";
-                                moved(v) => { root.kit-set(3, round(v * 100)); }
-                            }
-                        }
                     }
-                }
-            }
-        }
-
-        // -------- Looper: transport, position, sync and count-in
-        if root.tab == 1: HorizontalLayout {
-            padding: 28px;
-            spacing: 36px;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                spacing: 16px;
-                Silk { text: "LOOP TRACKS"; }
-                // tracks: 1 is the loop, 2 and 3 overdub on top of it with the same length
-                HorizontalLayout {
-                    spacing: 6px;
-                    height: 30px;
-                    for k in 3: Pick {
-                        text: "TRACK " + (k + 1);
-                        led: [T.led-green, T.led-yellow, T.accent][k];
-                        led-on: root.loop-tracks[k] != 0 && root.loop-tracks[k] != 4;
-                        active: root.loop-track == k;
-                        enabled: root.engine && (k == 0 || root.loop-state >= 2);
-                        clicked => { root.loop-track-picked(k); }
-                    }
-                }
-                // one-button looper: REC → PLAY → DUB → PLAY …
-                Rectangle {
-                    height: 100px;
-                    border-radius: T.r-card;
-                    property <bool> hot: root.tstate == 1 || root.tstate == 3 || root.loop-wait > 0;
-                    background: hot ? root.loop-c.with-alpha(0.22) : bta.pressed ? T.well : bta.has-hover && root.engine ? T.hover : T.panel-hi;
-                    border-width: 1px;
-                    border-color: hot ? root.loop-c : T.fill-hover;
-                    opacity: root.engine ? 1 : 0.45;
-                    HorizontalLayout {
-                        alignment: center;
-                        spacing: 14px;
-                        VerticalLayout { alignment: center; Lamp { size: 14px; c: root.loop-c; lit: (root.tstate != 0 && root.tstate != 4) || root.loop-wait > 0; } }
-                        Text {
-                            text: root.loop-label;
-                            color: T.text;
-                            font-family: T.display;
-                            font-size: 18px;
-                            font-weight: 700;
-                            letter-spacing: 1.5px;
-                            vertical-alignment: center;
-                        }
-                    }
-                    bta := TouchArea {
-                        enabled: root.engine;
-                        mouse-cursor: pointer;
-                        clicked => { root.loop-action(0); }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 6px;
-                    Btn {
-                        compact: true;
-                        text: "■ STOP"; height: 36px; horizontal-stretch: 1; enabled: root.engine && (root.loop-state != 0 || root.loop-wait > 0); clicked => { root.loop-action(1); } }
-                    Btn {
-                        compact: true;
-                        text: "▶ PLAY"; height: 36px; horizontal-stretch: 1; enabled: root.engine && root.loop-state == 4; clicked => { root.loop-action(2); } }
-                    Btn {
-                        compact: true;
-                        text: "↶ UNDO"; height: 36px; horizontal-stretch: 1; enabled: root.engine && root.tstate >= 2; clicked => { root.loop-action(3); } }
-                    Btn {
-                        compact: true;
-                        text: "✕ CLEAR"; height: 36px; horizontal-stretch: 1; tint: T.led-red; enabled: root.engine && (root.tstate != 0 || root.loop-wait > 0); clicked => { root.loop-action(4); } }
-                }
-                HorizontalLayout {
-                    spacing: 6px;
-                    Btn {
-                        compact: true;
-                        text: "EXPORT .WAV"; height: 32px; horizontal-stretch: 1; enabled: root.engine && root.loop-state >= 2; clicked => { root.loop-action(5); } }
-                    Btn {
-                        compact: true;
-                        text: "IMPORT .WAV"; height: 32px; horizontal-stretch: 1; enabled: root.engine; clicked => { root.loop-action(6); } }
-                    // the click track: groove 0 of the drum machine (tempo and time signature live on the Drums tab)
-                    Btn {
-                        compact: true;
-                        text: root.drum-on && root.drum-pattern == 0 ? "■ METRONOME" : "♩ METRONOME"; height: 32px; horizontal-stretch: 1;
-                        primary: root.drum-on && root.drum-pattern == 0;
-                        enabled: root.engine;
-                        clicked => {
-                            if root.drum-on && root.drum-pattern == 0 {
-                                root.drum-toggled(false);
-                            } else {
-                                root.drum-pattern-picked(0);
-                                root.drum-toggled(true);
-                            }
-                        } }
-                }
-            }
-            VRule { }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                spacing: 18px;
-                Silk { text: "LOOP POSITION"; }
-                Text {
-                    text: root.tstate == 0 ? "0.0 s" : root.loop-time;
-                    font-size: 44px;
-                    font-family: T.mono;
-                    font-weight: 700;
-                    color: root.tstate == 0 ? T.text-2 : root.loop-c;
-                }
-                VerticalLayout {
-                    spacing: 8px;
-                    Rectangle {
-                        height: 26px;
-                        border-radius: T.r-sm;
-                        background: T.well;
-                        Rectangle {
-                            x: 0;
-                            width: parent.width * clamp(root.loop-progress, 0, 1);
-                            border-radius: T.r-sm;
-                            background: root.tstate == 1 ? T.led-red : root.tstate == 3 ? T.led-yellow : T.accent;
-                        }
-                    }
-                    HorizontalLayout {
-                        Caption {
-                            horizontal-stretch: 1;
-                            text: ["Empty: press RECORD (or Space)", "Recording the processed guitar", "Playing", "Overdubbing a layer", "Stopped"][root.tstate]
-                                + (root.loop-sync && root.drum-on ? " · locked to the bar" : root.count-in && !root.drum-on ? " · one bar count-in" : "");
-                            overflow: elide;
-                        }
-                        if root.tstate == 0: Caption { text: "60 s max"; font-family: T.mono; }
-                    }
-                }
-                Rectangle { height: 6px; }
-                Option {
-                    title: "Lock to the bar";
-                    help: "While the drums play, recording starts and closes on a bar line.";
-                    on: root.loop-sync;
-                    toggled => { root.loop-sync-toggled(!root.loop-sync); }
-                }
-                Option {
-                    title: "Count-in";
-                    help: "With the drums off, one bar of clicks before recording starts.";
-                    on: root.count-in;
-                    toggled => { root.count-in-toggled(!root.count-in); }
-                }
-            }
-        }
-
-        // -------- Trainer: raise the tempo while the drums play
-        if root.tab == 2: HorizontalLayout {
-            padding: 28px;
-            alignment: center;
-            VerticalLayout {
-                width: min(720px, parent.width - 56px);
-                spacing: 16px;
-                alignment: center;
-                Option {
-                    title: "Speed trainer";
-                    help: "Raises the tempo by a step every few bars while the drums play, up to the target.";
-                    on: root.trainer-on;
-                    hue: T.amber;
-                    toggled => { root.trainer-toggled(!root.trainer-on); }
-                }
-                // start → target, the way the tempo goes
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 16px;
-                    padding-top: 6px;
-                    padding-bottom: 6px;
-                    Text {
-                        text: root.bpm;
-                        color: root.trainer-on && root.drum-on ? T.accent-hi : T.text;
-                        font-family: T.mono;
-                        font-size: 38px;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                    }
-                    Text { text: "→"; color: T.text-3; font-size: 24px; vertical-alignment: center; }
-                    Text {
-                        text: root.trainer-target;
-                        color: root.trainer-on ? T.amber : T.text-3;
-                        font-family: T.mono;
-                        font-size: 38px;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                    }
-                    Caption { text: "BPM"; }
-                }
-                // Label up to ten milestones, including the final partial step.
-                HorizontalLayout {
-                    height: 90px;
-                    spacing: 6px;
-                    for i in min(10, 1 + root.increments): bar := Rectangle {
-                        horizontal-stretch: 1;
-                        property <int> step: root.increments <= 9 ? i : round(i * root.increments / 9);
-                        property <int> rate: i == 0 ? root.bpm : min(root.trainer-target, root.bpm + step * root.trainer-step);
-                        Rectangle {
-                            height: 28px + 60px * (parent.rate - root.bpm) / max(1, root.trainer-target - root.bpm);
-                            y: parent.height - self.height;
-                            border-radius: 4px;
-                            background: i == 0 ? T.accent : #413931;
-                            Text { text: bar.rate; font-family: T.mono; color: i == 0 ? T.accent-ink : T.text; }
-                        }
-                    }
-                }
-                Stepper {
-                    label: "Step";
-                    value: "+" + root.trainer-step + " BPM";
-                    down => { root.trainer-set(max(1, root.trainer-step - 1), root.trainer-bars, root.trainer-target); }
-                    up => { root.trainer-set(min(10, root.trainer-step + 1), root.trainer-bars, root.trainer-target); }
-                }
-                Stepper {
-                    label: "Every";
-                    value: root.trainer-bars + (root.trainer-bars == 1 ? " bar" : " bars");
-                    down => { root.trainer-set(root.trainer-step, max(1, root.trainer-bars - 1), root.trainer-target); }
-                    up => { root.trainer-set(root.trainer-step, min(8, root.trainer-bars + 1), root.trainer-target); }
-                }
-                Stepper {
-                    label: "Up to";
-                    value: root.trainer-target + " BPM";
-                    down => { root.trainer-set(root.trainer-step, root.trainer-bars, root.trainer-target - 5); }
-                    up => { root.trainer-set(root.trainer-step, root.trainer-bars, root.trainer-target + 5); }
-                }
-                Caption {
-                    text: root.bpm >= root.trainer-target ? "Set a higher target to increase the tempo."
-                        : !root.trainer-on ? "Turn on the trainer to follow this tempo sequence."
-                        : root.drum-on ? "Training with " + root.groove : "Start the drums to begin.";
                 }
             }
         }
 
         // -------- Mixer: guitar, loop and drum bus, then the kit's voices
-        if root.tab == 3: HorizontalLayout {
-            padding: 24px;
-            padding-bottom: 18px;
-            alignment: center;
-            spacing: 14px;
-            VerticalLayout {
-                spacing: 12px;
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    spacing: 14px;
-                    for ch[i] in root.mix-bus: Strip {
-                        width: 88px;
-                        ch: ch;
-                        hue: i == 0 ? T.accent : i == 1 ? T.led-yellow : T.led-green;
-                        moved(v) => { root.mix-set(i, v); }
-                        reset => { root.mix-reset(i); }
-                        mute => { root.mix-mute(i); }
+        if root.tab == 2: Unit {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                padding: 15px;
+                spacing: 15px;
+                Inset {
+                    horizontal-stretch: 3;
+                    preferred-width: 0px;
+                    VerticalLayout {
+                        padding: 12px;
+                        padding-top: 8px;
+                        spacing: 8px;
+                        Print { height: 20px; text: "BUSES"; horizontal-alignment: center; }
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            for ch[i] in root.mix-bus: Strip {
+                                ch: ch;
+                                hue: i == 0 ? T.accent : i == 1 ? T.led-yellow : T.led-green;
+                                moved(v) => { root.mix-set(i, v); }
+                                reset => { root.mix-reset(i); }
+                                mute => { root.mix-mute(i); }
+                            }
+                        }
                     }
                 }
-                Silk { text: "BUS"; horizontal-alignment: center; }
-            }
-            Rectangle {
-                width: 41px;
-                Rectangle { x: 20px; y: 10px; height: parent.height - 20px; width: 1px; background: T.line; }
-            }
-            VerticalLayout {
-                spacing: 12px;
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    spacing: 14px;
-                    for ch[i] in root.mix-kit: Strip {
-                        width: 88px;
-                        ch: ch;
-                        hue: T.led-green;
-                        moved(v) => { root.mix-set(3 + i, v); }
-                        reset => { root.mix-reset(3 + i); }
-                        mute => { root.mix-mute(3 + i); }
+                Inset {
+                    horizontal-stretch: 6;
+                    preferred-width: 0px;
+                    VerticalLayout {
+                        padding: 12px;
+                        padding-top: 8px;
+                        spacing: 8px;
+                        Print { height: 20px; text: "DRUM KIT"; horizontal-alignment: center; }
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            for ch[i] in root.mix-kit: Strip {
+                                ch: ch;
+                                hue: T.led-green;
+                                moved(v) => { root.mix-set(3 + i, v); }
+                                reset => { root.mix-reset(3 + i); }
+                                mute => { root.mix-mute(3 + i); }
+                            }
+                        }
                     }
                 }
-                Silk { text: "DRUM KIT"; horizontal-alignment: center; }
             }
         }
 
         // -------- Sound: cabinet IR and the DI source
-        if root.tab == 4: HorizontalLayout {
-            padding: 28px;
-            spacing: 32px;
-            VerticalLayout {
-                width: (parent.width - 121px) / 2;
-                alignment: center;
-                spacing: 16px;
-                Image {
-                    height: 100px;
-                    preferred-width: 0px;
-                    source: @image-url("art/haze-grille.png");
-                    image-fit: fill;
-                }
-                Silk { text: "CABINET IR"; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        height: 40px;
-                        border-radius: T.r;
-                        background: T.well;
+        if root.tab == 3: HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 18px;
+            Unit {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                VerticalLayout {
+                    padding: 15px;
+                    spacing: 15px;
+                    ir := Inset {
+                        glass: true;
+                        vertical-stretch: 1;
+                        // the speaker behind the glass, its empty side for the name
+                        Rectangle {
+                            x: 3px;
+                            y: 3px;
+                            width: parent.width - 6px;
+                            height: parent.height - 6px;
+                            clip: true;
+                            border-radius: 6px;
+                            Part {
+                                x: 0;
+                                y: (parent.height - self.height) / 2;
+                                width: max(parent.width, parent.height * 1.5);
+                                height: self.width / 1.5;
+                                name: "driver";
+                            }
+                        }
+                        Print { x: parent.width * 0.62; y: parent.height / 2 - 66px; text: "CABINET IR"; color: Ink.soft; }
                         Text {
-                            x: 14px;
-                            width: parent.width - 28px;
+                            x: parent.width * 0.62;
+                            y: parent.height / 2 - 42px;
+                            width: parent.width * 0.38 - 16px;
+                            height: 100px;
                             text: root.ir-name;
-                            color: T.text;
-                            font-size: 13px;
-                            font-weight: 600;
+                            color: Ink.cream;
+                            font-family: T.pedal;
+                            font-size: 25px;
+                            font-weight: 700;
+                            wrap: word-wrap;
                             overflow: elide;
-                            vertical-alignment: center;
                         }
                     }
-                    Btn {
-                        compact: true;
-                        text: "‹"; height: 40px; width: 40px; enabled: root.engine; clicked => { root.ir-step(-1); } }
-                    Btn {
-                        compact: true;
-                        text: "›"; height: 40px; width: 40px; enabled: root.engine; clicked => { root.ir-step(1); } }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Btn {
-                        compact: true;
-                        text: "IR LIBRARY"; height: 34px; clicked => { root.ir-library(); } }
-                    Btn {
-                        compact: true;
-                        text: "TONE3000"; height: 34px; clicked => { root.t3k-pick(); } }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                Rectangle { height: 14px; }
-                Silk { text: "DI SOURCE"; }
-                Text {
-                    text: root.di-name;
-                    color: T.text;
-                    font-size: 13px;
-                    font-weight: 600;
-                    overflow: elide;
+                    Inset {
+                        height: 78px;
+                        HorizontalLayout {
+                            padding: 15px;
+                            spacing: 10px;
+                            PadKey { width: 56px; text: "‹"; font-size: 22px; enabled: root.engine; clicked => { root.ir-step(-1); } }
+                            PadKey { width: 56px; text: "›"; font-size: 22px; enabled: root.engine; clicked => { root.ir-step(1); } }
+                            Rectangle { width: 6px; }
+                            PadKey { horizontal-stretch: 1; preferred-width: 0px; text: "IR LIBRARY"; inviting: true; clicked => { root.ir-library(); } }
+                            PadKey { horizontal-stretch: 1; preferred-width: 0px; text: "TONE3000"; clicked => { root.t3k-pick(); } }
+                        }
+                    }
                 }
             }
-            VRule { }
-            VerticalLayout {
+            Unit {
                 horizontal-stretch: 1;
-                alignment: center;
-                spacing: 16px;
-                Text { text: "Load audio"; font-size: 24px; font-weight: 700; color: T.text; }
-                Caption { text: "Paste a cabinet impulse response, an IR folder or a dry guitar recording."; wrap: word-wrap; font-size: 13px; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        height: 34px;
-                        border-radius: T.r;
-                        background: T.well;
-                        border-width: 1px;
-                        border-color: path.has-focus ? T.accent-lo : T.line;
-                        path := TextInput {
-                            x: 12px;
-                            width: parent.width - 24px;
-                            color: T.text;
-                            font-size: 12px;
-                            single-line: true;
-                            vertical-alignment: center;
-                            accepted => {
-                                self.clear-focus();
-                                focus-keys();
+                preferred-width: 0px;
+                VerticalLayout {
+                    padding: 15px;
+                    spacing: 15px;
+                    deck := Inset {
+                        vertical-stretch: 1;
+                        // as large as the picture at most: it is not scaled up
+                        tape := Rectangle {
+                            x: (deck.width - self.width) / 2;
+                            y: (deck.height - self.height) / 2;
+                            width: round(min(560px, deck.width - 20px, (deck.height - 10px) * 1.5135) / 1px) * 1px;
+                            height: round(self.width / 1.5135 / 1px) * 1px;
+                            Part { x: 0; y: 0; width: parent.width; height: parent.height; name: "cassette"; }
+                            Text {
+                                x: parent.width * 0.125;
+                                y: parent.height * 0.165;
+                                width: parent.width * 0.75;
+                                text: "DI SOURCE";
+                                color: #1c1209a0;
+                                font-family: T.display;
+                                font-size: 10.5px;
+                                font-weight: 700;
+                                letter-spacing: 1px;
                             }
-                            key-pressed(e) => {
-                                if e.text == Key.Escape { self.clear-focus(); focus-keys(); return accept; }
-                                reject
+                            Text {
+                                x: parent.width * 0.125;
+                                y: parent.height * 0.165 + 15px;
+                                width: parent.width * 0.75;
+                                text: root.di-name;
+                                color: #1c1209;
+                                font-family: T.pedal;
+                                font-size: clamp(tape.height * 0.075, 17px, 25px);
+                                font-weight: 700;
+                                overflow: elide;
                             }
-                        }
-                        if path.text == "" && !path.has-focus: Text {
-                            x: 12px;
-                            width: parent.width - 24px;
-                            text: "Paste a .wav path or an IR folder";
-                            color: T.text-3;
-                            font-size: 12px;
-                            overflow: elide;
-                            vertical-alignment: center;
                         }
                     }
-                    Btn {
-                        compact: true;
-                        text: "LOAD IR"; height: 34px; enabled: root.engine; clicked => { root.load-ir(path.text); } }
-                    Btn {
-                        compact: true;
-                        text: "LOAD DI"; height: 34px; enabled: root.engine; clicked => { root.load-di(path.text); } }
+                    Inset {
+                        height: 122px;
+                        VerticalLayout {
+                            padding: 15px;
+                            spacing: 14px;
+                            HorizontalLayout {
+                                spacing: 14px;
+                                Inset {
+                                    glass: true;
+                                    horizontal-stretch: 1;
+                                    path := TextInput {
+                                        x: 12px;
+                                        width: parent.width - 24px;
+                                        height: 100%;
+                                        color: Ink.cream;
+                                        font-size: 13px;
+                                        single-line: true;
+                                        vertical-alignment: center;
+                                        accepted => {
+                                            self.clear-focus();
+                                            focus-keys();
+                                        }
+                                        key-pressed(e) => {
+                                            if e.text == Key.Escape { self.clear-focus(); focus-keys(); return accept; }
+                                            reject
+                                        }
+                                    }
+                                    if path.text == "" && !path.has-focus: Text {
+                                        x: 12px;
+                                        width: parent.width - 24px;
+                                        text: "Paste a .wav path or an IR folder";
+                                        color: Ink.soft;
+                                        font-size: 13px;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    if path.has-focus: Rectangle { border-radius: 6px; border-width: 1px; border-color: T.accent; }
+                                }
+                                PadKey { width: 92px; text: "LOAD IR"; enabled: root.engine; clicked => { root.load-ir(path.text); } }
+                                PadKey { width: 92px; text: "LOAD DI"; enabled: root.engine; clicked => { root.load-di(path.text); } }
+                            }
+                            Print {
+                                height: 34px;
+                                text: "A cabinet impulse response, a folder of them, or a dry guitar recording. The recording loops while no audio input is selected.";
+                                color: Ink.soft;
+                                font-weight: 400;
+                                font-size: 12.5px;
+                                letter-spacing: 0px;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                        }
+                    }
                 }
-                Caption { text: "Use the arrows to browse cabinet IRs. The DI recording loops when no audio input is selected."; wrap: word-wrap; font-size: 13px; }
             }
         }
     }

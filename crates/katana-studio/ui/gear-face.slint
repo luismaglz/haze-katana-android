@@ -1,0 +1,421 @@
+// Hardware of the PC mode stage: lit bodies with soft shadows, the rotary knob, footswitch,
+// lamps, cables, the speaker cabinet and its microphones. The pictures come from `Photo`; names,
+// values and marks are drawn over them. Nothing here animates.
+import { T } from "theme.slint";
+import { RackControl, GearLook, CabFront } from "types.slint";
+import { Photo, Part } from "photo.slint";
+
+/// An enclosure with its shadow: a pedal in the colours of `look`, a console plate or a rack panel.
+export component Body inherits Rectangle {
+    in property <GearLook> look;
+    /// 0 the pedal of `look`, 1 console plate, 2 rack panel
+    in property <int> plate;
+    /// the part with the footswitch: at the bottom, or on the right
+    in property <length> foot: self.height / 2;
+    in property <bool> side;
+    Image {
+        x: -72px;
+        y: -72px;
+        width: parent.width + 144px;
+        height: parent.height + 144px;
+        source: Photo.body(root.look, root.plate, root.width, root.height, root.foot, root.side, 1px / 1phx);
+    }
+    @children
+}
+
+export component Screw inherits Part {
+    width: 18px;
+    height: 18px;
+    name: "screw";
+}
+
+/// Panel lamp, dark or lit.
+export component Jewel inherits Rectangle {
+    in property <bool> lit;
+    /// T.led index
+    in property <int> led: 2;
+    in property <length> size: 14px;
+    width: size;
+    height: size;
+    Part {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: round(root.size * 1.7 / 1px) * 1px;
+        height: self.width;
+        name: !root.lit ? "lamp-off" : root.led == 1 ? "lamp-green" : root.led == 3 ? "lamp-yellow" : "lamp-red";
+    }
+}
+
+export component Footswitch inherits Rectangle {
+    callback clicked;
+    width: 84px;
+    height: 84px;
+    Part {
+        width: 84px;
+        height: 84px;
+        name: ta.pressed ? "foot-down" : "foot-up";
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Name on an engraved metal plate; as wide as the name.
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <bool> steel;
+    in property <length> font-size: 27px;
+    in property <length> spacing: 5px;
+    in property <length> most: 100000px;
+    property <length> bleed: root.height / 4;
+    width: min(root.most, nm.preferred-width + root.height * 1.1);
+    Part {
+        x: -root.bleed;
+        y: -root.bleed;
+        width: parent.width + 2 * root.bleed;
+        height: parent.height + 2 * root.bleed;
+        name: root.steel ? "badge-steel" : "badge-brass";
+    }
+    // engraved: the lower edge of a letter catches the light
+    Text {
+        y: (parent.height - self.height) / 2 + 1px;
+        width: parent.width - root.height * 0.6;
+        text: root.text;
+        color: #ffffff60;
+        font-family: T.pedal;
+        font-size: root.font-size;
+        font-weight: 700;
+        letter-spacing: root.spacing;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    nm := Text {
+        y: (parent.height - self.height) / 2;
+        width: parent.width - root.height * 0.6;
+        text: root.text;
+        color: #1a140c;
+        font-family: T.pedal;
+        font-size: root.font-size;
+        font-weight: 700;
+        letter-spacing: root.spacing;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}
+
+/// Rotary control of the PC gear. Drag up or down (Shift = fine), wheel, and when focused:
+/// arrows step (Shift = 1 unit), PgUp/PgDn a tenth of the range, Home/End the ends.
+export component Knob inherits Rectangle {
+    in property <RackControl> ctl;
+    in property <string> label: ctl.label;
+    in property <string> display: ctl.value + ctl.unit;
+    in property <color> ink: T.text;
+    in property <length> size: 64px;
+    /// 0 aluminium, 1 black, 2 cream, 3 gold
+    in property <int> finish;
+    callback changed(int);
+    property <int> value: ctl.value;
+    property <int> minimum: ctl.minimum;
+    property <int> maximum: ctl.maximum;
+    property <float> t: clamp((value - minimum) / max(1, maximum - minimum), 0, 1);
+    property <int> step: max(1, round((maximum - minimum) / 100));
+    property <int> start-v;
+    property <length> start-y;
+    property <bool> fine;
+    width: max(size + 12px, 82px);
+    height: size + 38px;
+
+    function nudge(by: int) {
+        root.changed(clamp(root.value + by, root.minimum, root.maximum));
+    }
+
+    dial := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 0;
+        width: root.size;
+        height: root.size;
+        for i in 11: Path {
+            property <angle> tick: (-135 + i * 27) * 1deg;
+            viewbox-width: 64;
+            viewbox-height: 64;
+            // under the pointer the scale shows how far the control is up
+            stroke: (ta.has-hover || ta.pressed) && i <= root.t * 10 + 0.01 ? T.accent : root.ink.with-alpha(0.75);
+            stroke-width: mod(i, 5) == 0 ? 2px : 1.2px;
+            MoveTo { x: 32 + 26.5 * sin(tick); y: 32 - 26.5 * cos(tick); }
+            LineTo { x: 32 + 31 * sin(tick); y: 32 - 31 * cos(tick); }
+        }
+        Image {
+            width: root.size;
+            height: root.size;
+            source: Photo.knob(root.finish, root.t, root.size, 1px / 1phx);
+        }
+        if fs.has-focus: Rectangle {
+            width: parent.width * 0.84;
+            height: self.width;
+            border-radius: self.width / 2;
+            border-width: 2px;
+            border-color: T.accent;
+        }
+    }
+    Text {
+        y: root.size + 1px;
+        width: parent.width;
+        text: root.label.to-uppercase();
+        horizontal-alignment: center;
+        overflow: elide;
+        color: root.ink;
+        font-family: T.display;
+        font-size: 11.5px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+    }
+    Text {
+        y: root.size + 17px;
+        width: parent.width;
+        text: root.display;
+        horizontal-alignment: center;
+        color: ta.pressed || ta.has-hover ? root.ink : root.ink.with-alpha(0.82);
+        font-family: T.mono;
+        font-size: 12.5px;
+        font-weight: 700;
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == Key.UpArrow || e.text == Key.RightArrow {
+                root.nudge(e.modifiers.shift ? 1 : root.step);
+                return accept;
+            }
+            if e.text == Key.DownArrow || e.text == Key.LeftArrow {
+                root.nudge(e.modifiers.shift ? -1 : -root.step);
+                return accept;
+            }
+            if e.text == Key.PageUp { root.nudge(max(1, round((root.maximum - root.minimum) / 10))); return accept; }
+            if e.text == Key.PageDown { root.nudge(-max(1, round((root.maximum - root.minimum) / 10))); return accept; }
+            if e.text == Key.Home { root.changed(root.minimum); return accept; }
+            if e.text == Key.End { root.changed(root.maximum); return accept; }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: ns-resize;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                fs.focus();
+                root.start-v = root.value;
+                root.start-y = self.mouse-y;
+                root.fine = e.modifiers.shift;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.changed(clamp(round(root.start-v + (root.start-y - self.mouse-y) / (root.fine ? 720px : 180px) * (root.maximum - root.minimum)), root.minimum, root.maximum));
+            }
+        }
+        scroll-event(e) => {
+            if e.delta-y == 0 { return reject; }
+            root.nudge((e.delta-y > 0 ? 1 : -1) * (e.modifiers.shift ? 1 : root.step));
+            accept
+        }
+    }
+}
+
+/// A dynamic microphone in front of the cabinet. It shows what the settings do: the lamp on the
+/// ring lights with the level, a silenced mic goes dark, inverted polarity gets a Ø, a mic
+/// farther from the grille is drawn closer to the viewer. Where it can be moved, dragging it
+/// sideways moves it across the speaker, up and down (or the wheel) nearer and farther.
+component Mic inherits Rectangle {
+    in property <string> letter;
+    in property <float> level; // 0..1 of the level range
+    in property <bool> silent;
+    in property <bool> invert;
+    in property <color> hue;
+    in property <bool> draggable;
+    /// percent from the centre of the speaker, cm from the grille
+    in property <int> pos: 30;
+    in property <int> dist: 5;
+    in property <int> angle;
+    /// on screen: which way is outwards, and the radius of the cone
+    in property <int> outwards: 1;
+    in property <length> reach: 100px;
+    in property <float> fit: 1;
+    callback moved-pos(int);
+    callback moved-dist(int);
+    property <bool> hot;
+    out property <float> s: fit * (0.92 + (dist - 5) / 55 * 0.28);
+    property <length> start-x;
+    property <length> start-y;
+    property <int> start-pos;
+    property <int> start-dist;
+    width: 150px * s;
+    // the picture goes on with the stand down to the floor
+    Part {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        name: "mic";
+        opacity: root.silent ? 0.45 : 1;
+    }
+    // name ring beside the body, clear of the plates in front of the stand
+    ring := Rectangle {
+        x: 112px * root.s;
+        y: 82px * root.s;
+        width: 30px;
+        height: 30px;
+        border-radius: 15px;
+        background: root.silent ? #2e3036 : root.hue.mix(#1a1714, 0.45 + 0.55 * root.level);
+        border-width: 2px;
+        border-color: root.hot ? T.text : #00000080;
+        Text { text: root.letter; color: root.silent ? #8a8f98 : T.accent-ink; font-size: 15px; font-weight: 800; }
+    }
+    if root.invert: Rectangle {
+        x: ring.x + 3px;
+        y: ring.y + ring.height + 4px;
+        width: 24px;
+        height: 20px;
+        border-radius: T.r-sm;
+        background: T.led-yellow;
+        Text { text: "Ø"; color: T.accent-ink; font-size: 13px; font-weight: 800; }
+    }
+    if root.draggable && root.hot: Rectangle {
+        x: ring.x + ring.width + 5px;
+        y: ring.y + 5px;
+        width: where.preferred-width + 10px;
+        height: 20px;
+        border-radius: T.r-sm;
+        background: #000000b0;
+        where := Text { text: root.pos + "% · " + root.dist + " cm" + (root.angle > 0 ? " · " + root.angle + "°" : ""); color: T.text; font-family: T.mono; font-size: 11px; font-weight: 700; }
+    }
+    if root.draggable: Rectangle {
+        x: 22px * root.s;
+        y: 10px * root.s;
+        width: 108px * root.s;
+        height: 210px * root.s;
+        ta := TouchArea {
+            mouse-cursor: self.pressed ? grabbing : grab;
+            changed has-hover => { root.hot = self.has-hover || self.pressed; }
+            changed pressed => { root.hot = self.has-hover || self.pressed; }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    root.start-x = self.absolute-position.x + self.mouse-x;
+                    root.start-y = self.absolute-position.y + self.mouse-y;
+                    root.start-pos = root.pos;
+                    root.start-dist = root.dist;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.moved-pos(clamp(round(root.start-pos + root.outwards * (self.absolute-position.x + self.mouse-x - root.start-x) / root.reach * 100), 0, 100));
+                    root.moved-dist(clamp(round(root.start-dist + (self.absolute-position.y + self.mouse-y - root.start-y) / 3px), 1, 60));
+                }
+            }
+            scroll-event(e) => {
+                if e.delta-y == 0 { return reject; }
+                root.moved-dist(clamp(root.dist + (e.delta-y > 0 ? -1 : 1), 1, 60));
+                accept
+            }
+        }
+    }
+}
+
+/// A cabinet with one or two microphones in front of it, A before the left speaker and B before
+/// the right one (both on the one speaker of a 1x12). Where the mics are draggable they stand
+/// where the preset has them.
+export component Cabinet inherits Rectangle {
+    in property <string> badge: "HAZE";
+    /// family and number of speakers (1, 2 or 4)
+    in property <GearLook> look;
+    in property <float> a-level;
+    in property <float> b-level;
+    in property <bool> a-silent;
+    in property <bool> b-silent;
+    in property <bool> invert;
+    in property <bool> has-b;
+    in property <string> a-letter: "A";
+    in property <string> b-letter: "B";
+    in property <color> a-hue: T.accent;
+    in property <color> b-hue: T.fx(1);
+    in property <bool> draggable;
+    in property <int> a-pos: 30;
+    in property <int> a-dist: 5;
+    in property <int> b-pos: 30;
+    in property <int> b-dist: 5;
+    in property <int> a-angle;
+    in property <int> b-angle;
+    /// which speaker each one stands at: from the lower left on, the way a pair of mics is used
+    in property <int> a-cone;
+    in property <int> b-cone;
+    /// "a-pos", "a-dist", "b-pos" or "b-dist" and the new value
+    callback moved(string, int);
+    property <int> across: look.shape == 1 ? 1 : 2;
+    property <int> count: look.shape == 1 || look.shape == 2 ? look.shape : 4;
+    property <bool> stacked: count == 4;
+    // it stands on the floor
+    Part { x: -50px; y: parent.height - 30px; width: parent.width + 100px; height: 64px; name: "ground"; }
+    property <CabFront> front: Photo.front(root.look);
+    property <length> lid: round(root.height / 1px * 40 / max(1, root.front.h)) * 1px;
+    /// eight speakers, four rows: the microphones stand at the lower two
+    property <bool> tower: root.front.h > 1.5 * root.front.w;
+    Image {
+        y: -root.lid;
+        width: root.width;
+        height: root.height + root.lid;
+        source: Photo.cab(root.look, self.width, self.height, 1px / 1phx);
+    }
+    Badge {
+        // in the upper corner, where no microphone stands before it
+        x: round(root.width * 0.08 / 1px) * 1px;
+        y: round(root.height * 0.08 / 1px) * 1px;
+        height: 24px;
+        text: root.badge;
+        font-size: 14px;
+        spacing: 2px;
+    }
+    property <length> column: (root.width - 40px) / root.across;
+    property <length> cone: min(100px, column * 0.4);
+    pure function middle(cone: int) -> length {
+        return 20px + (root.height - 40px) * (!root.stacked ? 0.5 : root.tower ? (cone < 2 ? 0.875 : 0.625) : cone < 2 ? 0.75 : 0.25);
+    }
+    property <int> a-col: root.across == 1 ? 0 : mod(root.a-cone, 2);
+    // the first speaker of mic B is the right one, so that two mics do not start in one place
+    property <int> b-col: root.across == 1 ? 0 : 1 - mod(root.b-cone, 2);
+    property <float> fit: min(1, root.height / 440px);
+    Mic {
+        x: 20px + root.column * (root.a-col + 0.5) - root.cone * root.a-pos / 100 - 50px * self.s;
+        y: root.middle(root.a-cone) - 36px * self.s;
+        height: root.height + 26px - self.y;
+        letter: root.a-letter;
+        angle: root.a-angle;
+        level: root.a-level;
+        silent: root.a-silent;
+        hue: root.a-hue;
+        draggable: root.draggable;
+        pos: root.a-pos;
+        dist: root.a-dist;
+        outwards: -1;
+        reach: root.cone;
+        fit: root.fit;
+        moved-pos(v) => { if v != root.a-pos { root.moved("a-pos", v); } }
+        moved-dist(v) => { if v != root.a-dist { root.moved("a-dist", v); } }
+    }
+    if root.has-b: Mic {
+        x: 20px + root.column * (root.b-col + 0.5) + root.cone * root.b-pos / 100 - 50px * self.s;
+        y: root.middle(root.b-cone) - 36px * self.s;
+        height: root.height + 26px - self.y;
+        letter: root.b-letter;
+        angle: root.b-angle;
+        level: root.b-level;
+        silent: root.b-silent;
+        invert: root.invert;
+        hue: root.b-hue;
+        draggable: root.draggable;
+        pos: root.b-pos;
+        dist: root.b-dist;
+        reach: root.cone;
+        fit: root.fit;
+        moved-pos(v) => { if v != root.b-pos { root.moved("b-pos", v); } }
+        moved-dist(v) => { if v != root.b-dist { root.moved("b-dist", v); } }
+    }
+}

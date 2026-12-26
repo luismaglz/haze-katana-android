@@ -78,6 +78,27 @@ The earlier audit above records the state before these changes.
   nominal head spacing. It keeps the last spacing if no close match exists. The measurements
   cover sustained single tones. Complex chords may still produce audible modulation.
 
+## Output stage
+
+What happens between the finished sound and the sound card (`tests/output.rs`, `src/io.rs`).
+
+| Case | Before | After |
+|------|--------|-------|
+| Limiter catching a 196 Hz note that swells over the ceiling, burst above 4 kHz (input −78 dB) | −43.5 / −38.3 dB | −74.1 / −68.8 dB |
+| True peak of 125 amps driven 18 dB into the limiter | up to +0.18 dBTP | up to −0.98 dBTP |
+| Thump when the engine starts | −42 .. −51 dBFS | silence for 100 ms, then a 30 ms fade |
+| Engine stop, device change | cut mid-wave | 10 ms fade |
+| Two sound cards 200 ppm apart, 10 minutes | 15 gaps or 6 skips | none |
+| The same at 50 ppm | 3 gaps or 1 skip | none |
+
+- The limiter looks 1.1 ms ahead (54 samples at 48 kHz); the app's latency figure and the plugin's
+  reported latency include it. Below −1 dBTP the signal passes bit for bit, only later.
+- With one card for input and output the capture is not resampled. PipeWire takes about 3 s to settle
+  a new stream and moves the input reserve by up to 250 samples; while the input is under −54 dBFS
+  the reserve is put right at once. Playing during those seconds can still run it dry: a gap with
+  3 ms edges.
+- Devices opened directly at 16 bits get triangular dither. A mono device plays both sides.
+
 ## Remaining limitations
 
 - **Compressor post-level** drops 7 dB on switching it on with the default makeup of 0. By design:

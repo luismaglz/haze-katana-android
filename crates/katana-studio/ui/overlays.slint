@@ -196,7 +196,7 @@ export component SettingsDialog inherits Modal {
                     }
                     if root.section == 0: PreferenceRow {
                         label: "Pedal appearance";
-                        detail: "Give supported effects a look inspired by real pedals.";
+                        detail: "Give supported effects the colours of real pedals.";
                         for name[i] in ["Standard", "Gear-inspired"]: Pick {
                             text: name;
                             active: (i == 1) == root.gear-pedals;

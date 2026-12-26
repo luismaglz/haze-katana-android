@@ -41,12 +41,20 @@ component FootSep inherits VerticalLayout {
 
 import { PedalView, Pedal, PedalFinish, PedalKnob } from "rig.slint";
 import { SignalChain } from "signal-chain.slint";
-import { RigHeader } from "rig-header.slint";
+import { ChainStrip } from "pc-strip.slint";
+import { GearIcon, GearArt, AmpArt } from "gear-icon.slint";
+import { SlotMenu } from "pc-menu.slint";
+import { PcStage } from "pc-stage.slint";
+import { Photo } from "photo.slint";
+import { GearBrowser } from "gear-browser.slint";
+import { TransportBar } from "transport.slint";
+import { RecorderPage, MidiPage, Rec, RecTrack, Midi, MidiRow } from "page-studio.slint";
+import { PresetBar } from "rig-header.slint";
 import { ToneRow, NavItem, Essential, TemplateRow, BlockChip } from "library.slint";
-import { Inspector, ParamRow } from "inspector.slint";
+import { ParamRow } from "inspector.slint";
 import { PracticeDrawer } from "practice.slint";
 import { PracticePage, MixCh, DrumRow } from "page-practice.slint";
-import { Slot, Opt, ChainOpt } from "types.slint";
+import { Slot, Opt, ChainOpt, ChainSlot, ChainWire, DropSpot, DragItem, GearLook, AmpLook, RackRow, AssetRow, CabUi, StripUi, DeskPeaks, DualUi, SplitUi, RackControl, GearGroup, GearModel, GearAsset } from "types.slint";
 import { Silk } from "gear.slint";
 import { TopBar, SubNav, SubItem } from "shell.slint";
 import { Panel, Lamp, BatToggle } from "gear.slint";
@@ -57,15 +65,15 @@ import { StartersPage } from "page-starters.slint";
 import { TunerPage, TunerString } from "page-tuner.slint";
 import { NeckDot, NeckNote } from "neck.slint";
 import { NeckPage } from "page-neck.slint";
-import { PcFxPage, PcCard, PcCtl, RackRow, AssetRow, CabUi, DualUi, RackControl } from "page-pcfx.slint";
+import { PcFxPage, PcCard, PcCtl } from "page-pcfx.slint";
 import { Picker } from "picker.slint";
-import { SlotPicker, ConfirmWrite, UnsavedDialog, ImportDialog, AddToSetlist, TagsDialog, KeysDialog, T3kSplash, T3kKeyDialog, TelemetryDialog } from "dialogs.slint";
+import { SlotPicker, ConfirmWrite, UnsavedDialog, ImportDialog, MatchDialog, AddToSetlist, TagsDialog, KeysDialog, T3kSplash, T3kKeyDialog, TelemetryDialog } from "dialogs.slint";
 import { LiveView } from "live.slint";
 import { OptionsOverlay, SettingsDialog, Toast } from "overlays.slint";
 import { IrLibrary, IrRow } from "ir-library.slint";
 import { EmptyState } from "art.slint";
 
-export { T, Pedal, PedalKnob, ToneRow, NavItem, Essential, ParamRow, TemplateRow, BlockChip, Slot, Opt, ChainOpt, TunerString, NeckDot, NeckNote, PcCard, PcCtl, MixCh, DrumRow }
+export { T, Pedal, PedalKnob, ToneRow, NavItem, Essential, ParamRow, TemplateRow, BlockChip, Slot, Opt, ChainOpt, TunerString, NeckDot, NeckNote, PcCard, PcCtl, MixCh, DrumRow, GearGroup, GearModel, GearAsset, ChainSlot, ChainWire, DropSpot, DragItem, GearLook, GearArt, AmpArt, AmpLook, Photo, Rec, RecTrack, Midi, MidiRow }
 
 // ---------------------------------------------------------------- window
 
@@ -95,7 +103,7 @@ export component MainWindow inherits Window {
     in property <int> selected-index: -1;
     in property <bool> has-selection;
     in property <[Essential]> essentials;
-    /// 0 Rig, 1 Library, 2 Setlists, 3 Starter rigs, 4 Tuner, 5 PC FX, 6 Practice, 7 Neck
+    /// 0 Rig, 1 Library, 2 Setlists, 3 Starter rigs, 4 Tuner, 5 PC FX, 6 Practice, 7 Neck, 8 Recorder, 9 MIDI
     in-out property <int> page;
     in property <[TemplateRow]> templates;
     in-out property <string> query;
@@ -147,7 +155,7 @@ export component MainWindow inherits Window {
     in property <int> kit-fills: 2;
     in property <string> ir-name: "built-in (per amp)";
     in property <string> di-name: "built-in riff";
-    /// Practice page tab: 0 Drums, 1 Looper, 2 Trainer, 3 Mixer, 4 Sound
+    /// Practice page tab: 0 Jam, 1 Drums, 2 Mixer, 3 Sound
     in property <int> practice-tab;
     callback practice-tab-picked(int);
     in property <int> dsp-voicing: -1;
@@ -183,26 +191,102 @@ export component MainWindow inherits Window {
     callback tuner-mode-picked(bool);
     callback neck-key-picked(int);
     callback neck-scale-picked(int);
-    // PC FX page
-    in-out property <bool> show-rack;
+    // signal strip and stage of PC mode (src/pc_chain.rs)
+    in property <[ChainSlot]> chain-slots;
+    /// preset blocks the PC engine does not play
+    in property <[ChainSlot]> chain-idle;
+    in property <int> chain-sel: -1;
+    in property <int> chain-idle-sel: -1;
+    /// width of the strip in units, and its cable
+    in property <float> chain-units;
+    in property <[ChainWire]> chain-wires;
+    /// a split inside a branch of the second amp: the strip has more rows
+    in property <bool> chain-deep;
+    in property <SplitUi> split;
+    callback split-action(string, int);
+    /// ChainSlot.kind and index of the gear on the stage
+    in property <int> stage-kind;
+    in property <int> stage-index;
+    /// name of the NAM capture that plays instead of the modelled amp, "" none
+    in property <string> amp-capture;
+    callback slot-clicked(int, int, int);
+    callback slot-toggled(int, int, int);
+    /// item, pointer in strip units, branch under it, over the strip or not
+    callback chain-over(DragItem, float, int, bool) -> DropSpot;
+    callback chain-drop(DragItem, float, int, bool) -> DropSpot;
+    callback chain-drag-cancel();
+    /// a click in the gear browser: item, slot to replace (kind -1 none), 0 auto 1 pre 2 post
+    callback chain-place(DragItem, DragItem, int);
+    /// bypass, copy, remove, earlier, later
+    callback slot-action(string, DragItem);
+    /// faceplate of the block on the stage
+    in property <GearLook> stage-look;
+    /// slot the next pick of the gear browser replaces
+    property <DragItem> replacing: { kind: -1 };
+    property <string> replacing-name;
+    /// something of the chain or the browser is in the hand
+    property <bool> carrying;
+    callback gear-action(string, int);
+    callback gear-audition(DragItem, int);
+    callback gear-audition-stop();
+    callback gear-favourite(DragItem);
+    callback gear-search(string, bool);
+    in property <[GearModel]> gear-found;
+    in property <[GearAsset]> gear-amps-shown;
+    in property <[GearAsset]> gear-cabs-shown;
+    in property <DragItem> gear-heard: { kind: -1 };
+    in property <int> gear-heard-target;
+    in-out property <string> gear-query;
+    in-out property <bool> gear-favs-only;
     in property <[RackRow]> rack-rows;
     in property <[AssetRow]> rack-assets;
     callback asset-action(string, int, string);
     in property <CabUi> cab-mix;
+    /// the mics of amp B's cabinet; its ops are those of `cab-action` behind "2:"
+    in property <CabUi> cab-b-mix;
+    in property <DeskPeaks> desk-peaks;
+    /// 0 all, 1 to 3 one, two and four speakers, 4 bass, 5 the files of the library
+    in-out property <int> gear-cab-size;
+    in property <[GearAsset]> gear-mics;
+    in property <[GearAsset]> gear-speakers;
+    in property <[GearAsset]> gear-rooms;
     callback cab-action(string, int);
+    // Tone Match: the recording the preset is matched to, how much of the curve is heard in
+    // percent, and how far the listening is (below 0: not listening)
+    in property <string> match-name;
+    in property <bool> match-on;
+    in property <int> match-amount;
+    in property <int> match-progress: -10;
+    in property <bool> match-cab: true;
+    callback match-action(string, string);
     in property <DualUi> dual;
     in property <float> a-level;
     in property <float> b-level;
     callback dual-action(string, int);
-    in property <bool> rack-undo;
-    in property <bool> rack-redo;
     in property <bool> rack-unsupported;
     callback rack-action(string, int, int);
+    // gear browser beside the stage; lists are filled when it opens
+    in property <[GearGroup]> gear-effects;
+    in property <[GearAsset]> gear-amps;
+    in property <[GearAsset]> gear-cabs;
+    in-out property <bool> show-gear;
+    in-out property <int> gear-tab;
+    in-out property <int> gear-position;
+    /// category of effects, `GearGroup` index
+    in-out property <int> gear-group;
+    in-out property <int> gear-amp-target;
+    in-out property <int> gear-cab-target;
     in property <[PcCard]> pcfx-cards;
     in property <int> pcfx-bpm: 100;
     callback pcfx-toggled(int);
     callback pcfx-set(int, int, float);
     in property <float> in-level;
+    /// dB of the PC engine, 0 is where it starts
+    in property <float> in-gain;
+    in property <float> out-gain;
+    callback gain-set(string, float);
+    callback gain-done;
+    callback click-toggled;
     in property <float> out-level;
     in property <bool> in-clip;
     in property <bool> out-clip;
@@ -229,6 +313,8 @@ export component MainWindow inherits Window {
     callback toast-action-clicked();
     /// unsaved-changes dialog (Save / Discard / Cancel = 0 / 1 / 2)
     in-out property <bool> show-unsaved;
+    /// the dialog is about recorded takes, not the preset
+    in property <bool> unsaved-takes;
     callback unsaved-choice(int);
 
     // --- rig
@@ -264,6 +350,7 @@ export component MainWindow inherits Window {
     in property <string> insp-title;
     in property <string> insp-subtitle;
     in property <color> insp-hue;
+    in property <int> insp-art;
     in property <color> insp-ink;
     in property <bool> insp-has-sw;
     in property <bool> insp-on;
@@ -317,7 +404,7 @@ export component MainWindow inherits Window {
     callback save-copy();
     callback revert();
     callback delete-tone();
-    callback export-tone();
+    callback export-tone(bool);
     callback export-list();
     callback write-slot(int);
     callback write-setlist();
@@ -352,7 +439,8 @@ export component MainWindow inherits Window {
     callback user-len-picked(int);
     callback user-copy();
     callback user-clear();
-    callback drum-cell(int, int, int);
+    callback groove-edit();
+    callback drum-paint(int, int, int, int);
     callback mix-set(int, float);
     callback mix-mute(int);
     callback mix-reset(int);
@@ -429,13 +517,18 @@ export component MainWindow inherits Window {
     property <int> lib-page: 1;
     property <int> prac-page: 6;
     changed page => {
+        if gear-heard.kind >= 0 { gear-audition-stop(); }
         if page >= 1 && page <= 3 { lib-page = page; }
-        if page == 4 || page == 6 || page == 7 { prac-page = page; }
+        if page == 4 || page >= 6 { prac-page = page; }
         // any page change (sub-nav, looper toggle) can destroy the focused text field: keep the shortcuts working
         if !modal-open { keys.focus(); }
     }
     // PC FX only exists on the PC engine: leave its page when the engine goes
-    changed hw-mode => { if hw-mode && page == 5 { page-picked(0); } }
+    changed hw-mode => {
+        // the browser is part of the PC layout where there is room for it
+        show-gear = !hw-mode && bar-width >= 1500px;
+        if hw-mode && (page == 5 || page >= 8) { page-picked(0); }
+    }
     public function open-area(a: int) {
         page-picked(a == 0 ? 0 : a == 1 ? lib-page : prac-page);
         // the page change can take a focused text field away: keep the shortcuts working
@@ -445,15 +538,119 @@ export component MainWindow inherits Window {
         ? [{ text: "Chain", page: 0, tab: -1 }, { text: "PC FX", page: 5, tab: -1 }]
         : area == 1
         ? [{ text: "Presets", page: 1, tab: -1 }, { text: "Setlists", page: 2, tab: -1 }, { text: "Starter rigs", page: 3, tab: -1 }]
-        : [{ text: "Drums", page: 6, tab: 0 }, { text: "Looper", page: 6, tab: 1 }, { text: "Trainer", page: 6, tab: 2 },
-           { text: "Mixer", page: 6, tab: 3 }, { text: "Sound", page: 6, tab: 4 }, { text: "Tuner", page: 4, tab: -1 }, { text: "Neck", page: 7, tab: -1 }];
+        : hw-mode
+        ? [{ text: "Jam", page: 6, tab: 0 }, { text: "Drums", page: 6, tab: 1 },
+           { text: "Mixer", page: 6, tab: 2 }, { text: "Sound", page: 6, tab: 3 }, { text: "Tuner", page: 4, tab: -1 }, { text: "Neck", page: 7, tab: -1 }]
+        // only the PC engine records and listens to controllers
+        : [{ text: "Jam", page: 6, tab: 0 }, { text: "Drums", page: 6, tab: 1 },
+           { text: "Mixer", page: 6, tab: 2 }, { text: "Sound", page: 6, tab: 3 }, { text: "Tuner", page: 4, tab: -1 }, { text: "Neck", page: 7, tab: -1 },
+           { text: "Recorder", page: 8, tab: -1 }, { text: "MIDI", page: 9, tab: -1 }];
     /// right end of the sub-navigation: which list you are looking at, or the hint of the Practice tab
     property <string> sub-context: area == 1
         ? nav-title + (tag != "" ? "  ·  " + tag : "") + (query != "" ? "  ·  “" + query + "”" : "") + "  ·  " + (tones.length == 1 ? "1 preset" : tones.length + " presets")
         : page == 6
-        ? (practice-tab == 0 ? (drum-pattern >= 15 ? "click a step: normal → accent → ghost · right-click clears" : "presets are read-only · edit a copy in a user slot")
-            : practice-tab == 3 ? "double-click a fader: 0 dB" : !audio-running ? "settings are kept while the engine is off" : "")
+        ? (practice-tab == 0 ? "D drums · Space looper · S stop / play · U undo · T tap · M metronome"
+            : practice-tab == 1 ? (drum-pattern >= 15 ? "click or drag: put the stroke · again or right button: take it away" : "click a step: a copy opens in a free U")
+            : practice-tab == 2 ? "double-click a fader: 0 dB" : !audio-running ? "settings are kept while the engine is off" : "")
         : "";
+
+    /// previous / next groove: the 15 presets, then the user slots, round and round
+    function groove-step(d: int) {
+        root.groove-to(mod((drum-pattern >= 15 ? 15 + user-slot : drum-pattern) + d + 19, 19));
+    }
+    function groove-to(i: int) {
+        if i < 15 { drum-pattern-picked(i); } else { user-slot-picked(i - 15); }
+    }
+    /// letter keys of the Practice page; false: not one of them
+    function practice-key(k: string) -> bool {
+        if k == "t" || k == "T" { tap(); return true; }
+        if T.hw || !audio-running { return false; }
+        if k == "d" || k == "D" { drum-toggled(!drum-on); return true; }
+        if k == "m" || k == "M" {
+            if drum-on && drum-pattern == 0 {
+                drum-toggled(false);
+            } else {
+                drum-pattern-picked(0);
+                drum-toggled(true);
+            }
+            return true;
+        }
+        if k == "s" || k == "S" {
+            if loop-state != 0 || loop-wait > 0 { root.loop-action(loop-state == 4 && loop-wait == 0 ? 2 : 1); }
+            return true;
+        }
+        if k == "u" || k == "U" {
+            if (loop-track == 0 ? loop-state : loop-tracks[loop-track]) >= 2 { root.loop-action(3); }
+            return true;
+        }
+        if k == "1" || k == "2" || k == "3" {
+            if k == "1" || loop-state >= 2 { root.loop-track-picked(k == "1" ? 0 : k == "2" ? 1 : 2); }
+            return true;
+        }
+        false
+    }
+
+    /// PC mode on its rig page: strip, stage and gear browser instead of the amp's rig
+    property <bool> pc-rig: !hw-mode && page == 0 && has-selection;
+    /// a rig on the page, in either mode: it takes the window from edge to edge
+    property <bool> rig-page: page == 0 && has-selection;
+    /// the picture of these pages reaches the edges of the window
+    property <bool> edge-page: rig-page || page == 6 || page == 8 || page == 9;
+    function sel-item() -> DragItem {
+        return { kind: chain-slots[chain-sel].kind, index: chain-slots[chain-sel].index, section: chain-slots[chain-sel].section, model: 0 };
+    }
+    function strip-key(d: int, move: bool) {
+        if move {
+            if chain-sel >= 0 {
+                if chain-slots[chain-sel].movable {
+                    slot-action(d < 0 ? "earlier" : "later", sel-item());
+                }
+            }
+        } else if chain-sel < 0 {
+            pick-slot(d > 0 ? 0 : chain-slots.length - 1, d);
+        } else {
+            pick-slot(chain-sel + d, d);
+        }
+    }
+    /// select slot i, stepping over a "+"
+    function pick-slot(i: int, d: int) {
+        if i >= 0 && i < chain-slots.length {
+            if chain-slots[i].kind < 6 || chain-slots[i].kind >= 8 {
+                slot-clicked(chain-slots[i].kind, chain-slots[i].index, chain-slots[i].section);
+            } else if i + d >= 0 && i + d < chain-slots.length {
+                slot-clicked(chain-slots[i + d].kind, chain-slots[i + d].index, chain-slots[i + d].section);
+            }
+        }
+    }
+    function stop-replacing() {
+        replacing = { kind: -1, index: 0, section: 0, model: 0 };
+        replacing-name = "";
+    }
+    /// an amp or cabinet of the gear browser, for amp A (0) or B (1)
+    function pick-gear(kind: int, target: int, i: int) {
+        if kind == 12 {
+            if target == 1 { dual-action("pick", i); } else { pick-amp(i); }
+        } else if target == 0 {
+            gear-action("cab", i + 1);
+        } else {
+            dual-action("ir-pick", i + 1);
+        }
+    }
+    /// PC voicing of the preset's amp: its own pick, or the one its KATANA type maps to
+    property <int> amp-voice: dsp-voicing >= 0 ? dsp-voicing : ed-amp-family == 2 ? 3 : ed-amp-family == 3 ? 4 : ed-amp-family == 4 ? 5 : ed-amp-family == 5 ? 2 : ed-amp-family < 0 ? 1 : ed-amp-family;
+    function pick-amp(i: int) {
+        // clean DI, the voicings, captures; the first ones map onto KATANA types where it has them
+        if i > AmpArt.count {
+            gear-action("capture", i - AmpArt.count - 1);
+        } else if i > 0 {
+            gear-action("modelled", 0);
+            if i >= 7 || (i == 3 && !ed-gen3) {
+                dsp-voicing-picked(i - 1);
+            } else {
+                amp-family(i <= 2 ? i - 1 : i == 3 ? 5 : i - 2);
+            }
+        }
+    }
 
     public function open-popup() { show-options = true; }
     /// give the global shortcuts the keyboard back (after a dialog or a text field)
@@ -467,6 +664,7 @@ export component MainWindow inherits Window {
     in-out property <int> confirm-slot: -1;
     property <bool> show-import;
     property <bool> show-loop-import;
+    property <bool> show-match;
     property <bool> show-tags;
     in-out property <bool> show-keys;
     in-out property <int> add-tone: -1;
@@ -484,7 +682,7 @@ export component MainWindow inherits Window {
     property <int> knob-sel: -1;
 
     /// true while a dialog or the Live view is open: the global shortcuts stay quiet
-    property <bool> modal-open: show-settings || show-options || show-import || show-loop-import || show-tags || show-keys || show-unsaved || show-telemetry || show-t3k || show-t3k-key || show-ir-lib || show-slot-picker || show-picker || live-open || confirm-slot >= 0 || (add-tone >= 0 && add-tone < tones.length);
+    property <bool> modal-open: show-settings || show-options || show-import || show-loop-import || show-match || show-tags || show-keys || show-unsaved || show-telemetry || show-t3k || show-t3k-key || show-ir-lib || show-slot-picker || show-picker || live-open || confirm-slot >= 0 || (add-tone >= 0 && add-tone < tones.length);
 
     // a dialog that closes takes its focused element with it: give the shortcuts the keyboard back
     changed show-picker => { if !show-picker && !modal-open { keys.focus(); } }
@@ -493,12 +691,17 @@ export component MainWindow inherits Window {
     changed show-options => { if !show-options && !modal-open { keys.focus(); } }
     changed show-import => { if !show-import && !modal-open { keys.focus(); } }
     changed show-loop-import => { if !show-loop-import && !modal-open { keys.focus(); } }
+    changed show-match => { if !show-match && !modal-open { keys.focus(); } }
     changed show-tags => { if !show-tags && !modal-open { keys.focus(); } }
     changed show-telemetry => { if !show-telemetry && !modal-open { keys.focus(); } }
     changed show-t3k => { if !show-t3k && !modal-open { keys.focus(); } }
     changed show-t3k-key => { if !show-t3k-key && !modal-open { keys.focus(); } }
     changed show-keys => { if !show-keys && !modal-open { keys.focus(); } }
     changed live-open => { if !live-open && !modal-open { keys.focus(); } }
+    changed show-gear => { if show-gear { rack-action("browse", 0, 0); } else { gear-audition-stop(); if !modal-open { keys.focus(); } } }
+    // files may have come or gone
+    changed gear-tab => { if show-gear { rack-action("browse", 0, 0); } }
+    changed show-ir-lib => { if !show-ir-lib && show-gear { rack-action("browse", 0, 0); } }
     // Ctrl/Cmd+S: a focused name field commits in its own change handler when it loses the focus.
     // The save runs one round of change handlers later, so it sees the committed name.
     property <int> save-request;
@@ -546,17 +749,48 @@ export component MainWindow inherits Window {
             // dialogs reject the keys they do not use: nothing may reach the rig behind them
             if modal-open { return reject; }
             if e.modifiers.control && (e.text == "z" || e.text == "Z") {
-                if page == 5 && show-rack {
-                    rack-action(e.modifiers.shift ? "redo" : "undo", 0, 0);
-                } else if e.modifiers.shift { redo(); } else { undo(); }
+                if e.modifiers.shift { redo(); } else { undo(); }
                 return accept;
             }
             if e.modifiers.control && (e.text == "y" || e.text == "Y") {
-                if page == 5 && show-rack { rack-action("redo", 0, 0); } else { redo(); }
+                redo();
                 return accept;
             }
             if e.text == Key.F1 || e.text == "?" {
                 show-keys = true;
+                return accept;
+            }
+            // Esc puts down what is in the hand, or gives up replacing
+            if root.pc-rig && e.text == Key.Escape && (root.carrying || root.replacing.kind >= 0) {
+                if root.carrying {
+                    root.carrying = false;
+                    chain-drag-cancel();
+                } else {
+                    root.stop-replacing();
+                }
+                return accept;
+            }
+            if root.pc-rig && e.text == Key.Delete && chain-sel >= 0 {
+                slot-action("remove", sel-item());
+                return accept;
+            }
+            if root.pc-rig && e.modifiers.control && (e.text == "d" || e.text == "D") && chain-sel >= 0 {
+                slot-action("copy", sel-item());
+                return accept;
+            }
+            // the strip of PC mode: ← → pick a slot, Alt+← → move it, Enter bypasses it, Delete
+            // takes it off the chain, Ctrl+D duplicates it
+            if root.pc-rig && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                knob-sel = -1;
+                strip-key(e.text == Key.LeftArrow ? -1 : 1, e.modifiers.alt);
+                return accept;
+            }
+            if root.pc-rig && e.text == Key.Return {
+                if chain-sel >= 0 && chain-slots[chain-sel].has-sw {
+                    slot-toggled(chain-slots[chain-sel].kind, chain-slots[chain-sel].index, chain-slots[chain-sel].section);
+                } else if chain-idle-sel >= 0 && chain-idle[chain-idle-sel].has-sw {
+                    slot-toggled(chain-idle[chain-idle-sel].kind, chain-idle[chain-idle-sel].index, chain-idle[chain-idle-sel].section);
+                }
                 return accept;
             }
             // chain by keyboard (Rig): ← → pick a block, Alt+← → move it, Enter bypasses it
@@ -586,9 +820,28 @@ export component MainWindow inherits Window {
                 knob-sel = -1;
                 return accept;
             }
+            if root.pc-rig && show-gear && e.text == Key.Escape {
+                if gear-heard.kind >= 0 { gear-audition-stop(); return accept; }
+                show-gear = false;
+                return accept;
+            }
             if page == 0 && (e.text == Key.Return) && pedal-selected >= 0 && pedal-selected < pedals.length && pedals[pedal-selected].has-sw {
                 pedal-toggled(pedal-selected);
                 return accept;
+            }
+            // Practice by keyboard: one hand leaves the strings for a moment, so single keys. A held
+            // key must not start and stop things over and over; only the tempo repeats.
+            if page == 6 && !e.modifiers.control && !e.modifiers.alt {
+                if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                    bpm-changed(bpm + (e.text == Key.UpArrow ? 1 : -1) * (e.modifiers.shift ? 5 : 1));
+                    return accept;
+                }
+                if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                    root.groove-step(e.text == Key.LeftArrow ? -1 : 1);
+                    return accept;
+                }
+                if e.repeat && e.text == " " { return accept; }
+                if !e.repeat && root.practice-key(e.text) { return accept; }
             }
             // Space: DI player transport (standalone). Text fields keep their own spaces.
             if e.text == " " {
@@ -636,8 +889,8 @@ export component MainWindow inherits Window {
                 settings => { settings-section = 0; show-settings = true; }
             }
             // ================================================= sub-navigation: the pages of the area
-            // the amp rig has one page only while the PC engine is off: nothing to choose
-            if !(root.area == 0 && hw-mode): SubNav {
+            // the rig is one page in both modes (the global effects open from its header)
+            if root.area != 0: SubNav {
                 items: root.sub-items;
                 page: page;
                 practice-tab: practice-tab;
@@ -650,31 +903,439 @@ export component MainWindow inherits Window {
 
             HorizontalLayout {
                 vertical-stretch: 1;
-                padding-top: 4px;
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-bottom: 4px;
+                padding-top: root.edge-page ? 0px : 4px;
+                padding-left: root.edge-page ? 0px : 12px;
+                padding-right: root.edge-page ? 0px : 12px;
+                padding-bottom: root.edge-page ? 0px : 4px;
 
                 VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 0px;
+                // ============================================= page: Rig of PC mode
+                if root.pc-rig: rig := Rectangle {
+                    vertical-stretch: 1;
+                    // the piece in the hand, with the pointer in window coordinates
+                    property <DragItem> item: { kind: -1 };
+                    property <int> d-kind;
+                    property <GearLook> d-look;
+                    property <color> d-hue;
+                    property <string> d-title;
+                    property <length> d-x;
+                    property <length> d-y;
+                    property <DropSpot> spot;
+                    property <ChainSlot> menu-slot;
+                    property <bool> menu-open;
+                    property <length> menu-x;
+                    property <length> menu-y;
+                    function take(item: DragItem, kind: int, look: GearLook, hue: color, title: string) {
+                        self.item = item;
+                        self.d-kind = kind;
+                        self.d-look = look;
+                        self.d-hue = hue;
+                        self.d-title = title;
+                        self.spot = { action: 0 };
+                        self.menu-open = false;
+                        root.carrying = true;
+                    }
+                    function carry(x: length, y: length) {
+                        if root.carrying {
+                            self.d-x = x;
+                            self.d-y = y;
+                            self.spot = root.chain-over(self.item, strip.unit-at(x), strip.row-at(y), strip.holds(x, y));
+                        }
+                    }
+                    function let-go() {
+                        if root.carrying {
+                            root.carrying = false;
+                            self.spot = root.chain-drop(self.item, strip.unit-at(self.d-x), strip.row-at(self.d-y), strip.holds(self.d-x, self.d-y));
+                            // amps and cabinets are picked here: the voicings map onto KATANA types
+                            if self.spot.action == 2 && (self.item.kind == 12 || self.item.kind == 13) {
+                                root.pick-gear(self.item.kind, self.spot.target, self.item.index);
+                            }
+                            self.spot = { action: 0 };
+                        }
+                    }
+                    function put-down() {
+                        if root.carrying {
+                            root.carrying = false;
+                            root.chain-drag-cancel();
+                        }
+                    }
+                    VerticalLayout {
+                    PresetBar {
+                        z: 3;
+                        tight: root.bar-width < 1440px;
+                        mod-key: mod-key;
+                        selected-index: selected-index;
+                        tone-count: tones.length;
+                        ab-slot: ab-slot;
+                        ab-has-b: ab-has-b;
+                        connected: connected;
+                        ed-name: ed-name;
+                        ed-fav: ed-fav;
+                        ed-dirty: ed-dirty;
+                        can-undo: can-undo;
+                        can-redo: can-redo;
+                        chain-name: ed-chain-name;
+                        chain-presets: chain-presets;
+                        eq-post: root.eq-post;
+                        browser: show-gear;
+                        rename(a) => { rename(a); }
+                        toggle-fav => { toggle-fav(); }
+                        save => { save(); }
+                        save-copy => { save-copy(); }
+                        revert => { revert(); }
+                        delete-tone => { delete-tone(); }
+                        export-tone(haze) => { export-tone(haze); }
+                        ab-picked(a) => { ab-picked(a); }
+                        tone-step(a) => { tone-step(a); }
+                        undo => { undo(); }
+                        redo => { redo(); }
+                        open-picker => { show-picker = true; }
+                        open-slot-picker => { show-slot-picker = true; }
+                        open-discord => { root.open-discord(); }
+                        open-tags => { show-tags = true; }
+                        focus-keys => { focus-keys(); }
+                        chain-preset(i) => { chain-preset(i); }
+                        eq-position(post) => { root.eq-position(post); }
+                        global-fx => { page-picked(5); }
+                        browser-toggled => { show-gear = !show-gear; }
+                    }
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        PcStage {
+                            horizontal-stretch: 1;
+                            z: 1;
+                            kind: stage-kind;
+                            index: stage-index;
+                            idle: chain-idle-sel >= 0;
+                            title: self.eq2 ? "EQ 2" : insp-title;
+                            subtitle: self.eq2 ? "" : insp-subtitle;
+                            glyph: insp-kind;
+                            has-sw: insp-has-sw;
+                            // the second EQ has a switch of its own, and a slot only while it is on
+                            property <bool> eq2: insp-extra == 0 && insp-section == 1 && insp-sections.length > 1 && insp-sections[1] == "EQ 2";
+                            on: self.eq2 ? chain-sel >= 0 && chain-slots[chain-sel].section == 1 : insp-on;
+                            variant: insp-variant;
+                            has-types: insp-types.length > 0 && !self.eq2;
+                            sections: insp-sections;
+                            section: insp-section;
+                            params: insp-params;
+                            params-h: insp-params-h;
+                            cols: insp-cols;
+                            head-row: insp-head-row;
+                            amp-family: ed-amp-family;
+                            amp-var: ed-amp-var;
+                            gen3: ed-gen3;
+                            // the amp itself plays the type stored in the preset
+                            dsp-voicing: T.hw ? -1 : dsp-voicing;
+                            amp-capture: root.amp-capture;
+                            extra: insp-extra;
+                            eq-curve: insp-eq-curve;
+                            eq-fill: insp-eq-fill;
+                            delay-ms: insp-delay-ms;
+                            bpm: bpm;
+                            delay-sync(ms) => { insp-delay-sync(ms); }
+                            tap => { root.tap(); }
+                            toggle(v) => { if self.eq2 { slot-toggled(0, stage-index, 1); } else { insp-toggle(v); } }
+                            variant-picked(i) => { insp-variant-picked(i); }
+                            type-request(x, y) => {
+                                opt-x = x;
+                                opt-y = y;
+                                opt-anchored = true;
+                                insp-type-request();
+                            }
+                            section-picked(i) => { insp-section-picked(i); }
+                            param(i, v) => { insp-param(i, v); }
+                            enum-request(i, x, y) => {
+                                opt-x = x;
+                                opt-y = y;
+                                opt-anchored = true;
+                                insp-enum-request(i);
+                            }
+                            family-picked(f) => { amp-family(f); }
+                            variation-toggled(v) => { amp-variation(v); }
+                            dsp-voicing-picked(v) => { dsp-voicing-picked(v); }
+                            rows: root.rack-rows;
+                            unsupported: root.rack-unsupported;
+                            look: root.stage-look;
+                            chain(op) => { root.slot-action(op, { kind: 1, index: stage-index, section: 0, model: 0 }); }
+                            rack(op, i, v) => { root.rack-action(op, i, v); }
+                            select(k, i) => { slot-clicked(k, i, 0); }
+                            cab: root.cab-mix;
+                            cab-b: root.cab-b-mix;
+                            desk-peaks: root.desk-peaks;
+                            cab-edit(op, v) => { root.cab-action(op, v); }
+                            match-on: root.match-on;
+                            match-amount: root.match-amount;
+                            match-progress: root.match-progress;
+                            tone-match => { show-match = true; }
+                            split: root.split;
+                            split-edit(op, v) => { root.split-action(op, v); }
+                            dual: root.dual;
+                            dual-voice: root.dual.voice;
+                            a-level: root.a-level;
+                            b-level: root.b-level;
+                            dual-edit(op, v) => { root.dual-action(op, v); }
+                            assets: root.rack-assets;
+                            asset(op, k, p) => { root.asset-action(op, k, p); }
+                            modelled => { gear-action("modelled", 0); }
+                            browse(t) => {
+                                gear-tab = t;
+                                show-gear = true;
+                            }
+                            library => { ir-library(); }
+                        }
+                        if show-gear: GearBrowser {
+                            width: 316px;
+                            horizontal-stretch: 0;
+                            effects: root.gear-effects;
+                            found: root.gear-found;
+                            amps-shown: root.gear-amps-shown;
+                            cabs-shown: root.gear-cabs-shown;
+                            mics: root.gear-mics;
+                            speakers: root.gear-speakers;
+                            rooms: root.gear-rooms;
+                            cab-size <=> root.gear-cab-size;
+                            cab-size-picked => { root.gear-search(root.gear-query, root.gear-favs-only); }
+                            mounted: root.gear-cab-target == 2 ? root.cab-b-mix : root.cab-mix;
+                            part-picked(op, i) => { root.cab-action((root.gear-cab-target == 2 ? "2:" : "") + op, i); }
+                            heard: root.gear-heard;
+                            heard-target: root.gear-heard-target;
+                            query <=> root.gear-query;
+                            favs-only <=> root.gear-favs-only;
+                            search(q, f) => { root.gear-search(q, f); }
+                            audition(item, t) => { root.gear-audition(item, t); }
+                            audition-stop => { root.gear-audition-stop(); }
+                            favourite(item) => { root.gear-favourite(item); }
+                            focus-keys => { keys.focus(); }
+                            amps: root.gear-amps;
+                            cabs: root.gear-cabs;
+                            rack-count: root.rack-rows.length;
+                            has-tone: root.has-selection;
+                            unsupported: root.rack-unsupported;
+                            can-undo: root.can-undo;
+                            replacing: root.replacing-name;
+                            group <=> root.gear-group;
+                            amp-a: root.amp-capture != "" ? root.amp-capture : root.gear-amps[root.amp-voice + 1].name;
+                            amp-b: root.dual.amp;
+                            cab-a: root.cab-mix.a-name;
+                            cab-2: root.cab-mix.name;
+                            cab-b: root.dual.ir;
+                            dual-on: root.dual.on;
+                            cab-on: root.cab-mix.on;
+                            tab <=> root.gear-tab;
+                            position <=> root.gear-position;
+                            amp-target <=> root.gear-amp-target;
+                            cab-target <=> root.gear-cab-target;
+                            add(item) => {
+                                root.chain-place(item, root.replacing, root.gear-position);
+                                root.stop-replacing();
+                            }
+                            grabbed(c, x, y) => { rig.take(c.item, c.kind, c.look, c.hue, c.title); }
+                            moved-to(x, y) => { rig.carry(x, y); }
+                            released => {
+                                rig.let-go();
+                                root.stop-replacing();
+                            }
+                            cancelled => { rig.put-down(); }
+                            replace-cancel => { root.stop-replacing(); }
+                            undo => { root.undo(); }
+                            amp-picked(t, i) => { root.pick-gear(12, t, i); }
+                            cab-picked(t, i) => { if t == 1 { root.cab-action("pick", i); } else { root.pick-gear(13, t == 2 ? 1 : 0, i); } }
+                            library => { ir-library(); }
+                            close => { show-gear = false; }
+                        }
+                    }
+                    strip := ChainStrip {
+                        z: 2;
+                        slots: chain-slots;
+                        idle: chain-idle;
+                        units: chain-units;
+                        wires: chain-wires;
+                        deep: chain-deep;
+                        selected: chain-sel;
+                        idle-selected: chain-idle-sel;
+                        dual: root.dual.on;
+                        // solo wins over mute, as in the mixer
+                        a-heard: root.dual.solo == 0 ? !root.dual.mute-a : root.dual.solo == 1;
+                        b-heard: root.dual.solo == 0 ? !root.dual.mute-b : root.dual.solo == 2;
+                        locked: root.rack-unsupported;
+                        arrange(how) => {
+                            if how == "split" {
+                                root.chain-place({ kind: 15, index: 0, section: 0, model: 0 }, { kind: -1, index: 0, section: 0, model: 0 }, 0);
+                            } else {
+                                root.dual-action(how == "two" ? "add" : "remove", 0);
+                            }
+                        }
+                        mute(b) => {
+                            // a solo hides the mute: end it first
+                            if root.dual.solo != 0 { root.dual-action("solo", root.dual.solo); } else { root.dual-action("mute", b); }
+                        }
+                        dragging: root.carrying;
+                        spot: rig.spot;
+                        clicked(k, i, s) => { slot-clicked(k, i, s); }
+                        toggled(k, i, s) => { slot-toggled(k, i, s); }
+                        grabbed(s, x, y) => {
+                            rig.take({ kind: s.kind, index: s.index, section: s.section, model: 0 }, s.kind, s.look, s.hue, s.detail != "" && s.kind == 0 ? s.detail : s.title);
+                        }
+                        moved-to(x, y) => { rig.carry(x, y); }
+                        released => { rig.let-go(); }
+                        cancelled => { rig.put-down(); }
+                        menu(s, x, y) => {
+                            slot-clicked(s.kind, s.index, s.section);
+                            rig.menu-slot = s;
+                            rig.menu-x = x;
+                            rig.menu-y = y;
+                            rig.menu-open = true;
+                        }
+                        add(pre) => {
+                            root.stop-replacing();
+                            gear-tab = 0;
+                            gear-position = pre ? 1 : 2;
+                            show-gear = true;
+                        }
+                    }
+                    TransportBar {
+                        z: 2;
+                        in-level: root.in-level;
+                        out-level: root.out-level;
+                        in-clip: root.in-clip;
+                        out-clip: root.out-clip;
+                        in-gain: root.in-gain;
+                        out-gain: root.out-gain;
+                        engine: root.audio-running;
+                        note: tuner-note + tuner-octave;
+                        cents: tuner-cents;
+                        ringing: tuner-active;
+                        bpm: root.bpm;
+                        time-sig: root.time-sig;
+                        click: root.drum-on;
+                        gain(what, v) => { root.gain-set(what, v); }
+                        gain-done => { root.gain-done(); }
+                        tuner => { page-picked(4); }
+                        recorder => { page-picked(8); }
+                        click-toggled => { root.click-toggled(); }
+                        time-sig-picked(i) => { root.time-sig-picked(i); }
+                        bpm-changed(b) => { root.bpm-changed(b); }
+                        tap => { root.tap(); }
+                    }
+                    }
+                    // ---------- above everything: the piece in the hand and the menu of a slot
+                    if root.carrying: Rectangle {
+                        x: rig.d-x - rig.absolute-position.x;
+                        y: rig.d-y - rig.absolute-position.y;
+                        width: 0px;
+                        height: 0px;
+                        GearIcon {
+                            x: -self.width / 2;
+                            y: -self.height / 2;
+                            opacity: rig.spot.action == 3 || rig.spot.action == 4 ? 0.65 : 0.94;
+                            kind: rig.d-kind;
+                            size: strip.size;
+                            look: rig.d-look;
+                            hue: rig.d-hue;
+                            title: rig.d-title;
+                            led: rig.d-kind < 2 ? 1 : 0;
+                        }
+                        if rig.spot.text != "": Rectangle {
+                            // below the hand, clear of the strip
+                            x: clamp(-self.width / 2, 6px - parent.x, rig.width - self.width - 6px - parent.x);
+                            y: rig.spot.action == 3 ? 62px : strip.absolute-position.y - self.height - 8px - rig.d-y;
+                            width: tag.preferred-width + (rig.spot.action >= 3 ? 40px : 22px);
+                            height: 28px;
+                            border-radius: 6px;
+                            background: rig.spot.action == 3 ? #7a1f24 : rig.spot.action == 4 ? #4a3a12 : T.accent;
+                            border-width: 1px;
+                            border-color: #000000a0;
+                            if rig.spot.action >= 3: Icon { x: 9px; d: rig.spot.action == 3 ? Icons.trash : Icons.lock; size: 15px; tint: #fff1dc; }
+                            tag := Text { x: rig.spot.action >= 3 ? 29px : 11px; text: rig.spot.text; color: rig.spot.action >= 3 ? #fff1dc : T.accent-ink; font-size: 12.5px; font-weight: 700; }
+                        }
+                    }
+                    if rig.menu-open: SlotMenu {
+                        width: rig.width;
+                        height: rig.height;
+                        at-x: rig.menu-x - rig.absolute-position.x;
+                        at-y: rig.menu-y - rig.absolute-position.y;
+                        slot: rig.menu-slot;
+                        dual: root.dual.on;
+                        second-mic: root.cab-mix.on;
+                        locked: root.rack-unsupported;
+                        close => { rig.menu-open = false; root.focus-keys(); }
+                        act(op) => { root.slot-action(op, { kind: rig.menu-slot.kind, index: rig.menu-slot.index, section: rig.menu-slot.section, model: 0 }); }
+                        toggle => { root.slot-toggled(rig.menu-slot.kind, rig.menu-slot.index, rig.menu-slot.section); }
+                        replace => {
+                            if rig.menu-slot.kind < 2 {
+                                root.replacing = { kind: rig.menu-slot.kind, index: rig.menu-slot.index, section: rig.menu-slot.section, model: 0 };
+                                root.replacing-name = rig.menu-slot.detail != "" ? rig.menu-slot.detail : rig.menu-slot.title;
+                                gear-tab = 0;
+                            } else if rig.menu-slot.kind == 2 || rig.menu-slot.kind == 4 {
+                                root.gear-amp-target = rig.menu-slot.kind == 4 ? 1 : 0;
+                                gear-tab = 1;
+                            } else {
+                                root.gear-cab-target = rig.menu-slot.kind == 5 ? 2 : 0;
+                                gear-tab = 2;
+                            }
+                            show-gear = true;
+                        }
+                        second-amp => { root.dual-action(root.dual.on ? "remove" : "add", 0); }
+                        mic => { root.cab-action(root.cab-mix.on ? "remove" : "add", 0); }
+                    }
+                }
+
                 // ============================================= page: Rig
-                if page == 0: rig-scroll := Flickable {
+                if page == 0 && !root.pc-rig: rig-scroll := Flickable {
                 vertical-stretch: 1;
                 // Keep the full rig reachable when zoom leaves less room than the deck and dock need.
-                content-height: max(self.height, stage.deck-h + dock.min-height + (connected && hw-mode ? 48px : 0px));
+                content-height: max(self.height, (has-selection ? 48px + 208px : 308px) + dock.min-height + (connected && hw-mode ? 48px : 0px));
                 interactive: self.content-height > self.height;
                 VerticalLayout {
                 width: rig-scroll.width;
                 height: rig-scroll.content-height;
-                // ============================================= stage: tone header + signal chain
-                stage := Rectangle {
-                    property <length> deck-h: 308px;
-                    vertical-stretch: 0;
-                    min-height: deck-h;
-                    max-height: deck-h;
-
-                    if !has-selection: EmptyState {
+                // ============================================= Amp mode: preset, block being edited, signal chain
+                if has-selection: PresetBar {
+                    z: 3;
+                    amp: true;
+                    ed-live: ed-live;
+                    note: ed-amp-name + "   ·   " + ed-fx-on + " / " + ed-fx-all + " effects on" + (ed-tags == "" ? "" : "   ·   #" + ed-tags);
+                    audition => { audition(); }
+                    tight: root.bar-width < 1440px;
+                    mod-key: mod-key;
+                    selected-index: selected-index;
+                    tone-count: tones.length;
+                    ab-slot: ab-slot;
+                    ab-has-b: ab-has-b;
+                    connected: connected;
+                    ed-name: ed-name;
+                    ed-fav: ed-fav;
+                    ed-dirty: ed-dirty;
+                    can-undo: can-undo;
+                    can-redo: can-redo;
+                    chain-name: ed-chain-name;
+                    chain-presets: chain-presets;
+                    rename(a) => { rename(a); }
+                    toggle-fav => { toggle-fav(); }
+                    save => { save(); }
+                    save-copy => { save-copy(); }
+                    revert => { revert(); }
+                    delete-tone => { delete-tone(); }
+                    export-tone(haze) => { export-tone(haze); }
+                    ab-picked(a) => { ab-picked(a); }
+                    tone-step(a) => { tone-step(a); }
+                    undo => { undo(); }
+                    redo => { redo(); }
+                    open-picker => { show-picker = true; }
+                    open-slot-picker => { show-slot-picker = true; }
+                    open-discord => { root.open-discord(); }
+                    open-tags => { show-tags = true; }
+                    focus-keys => { focus-keys(); }
+                    chain-preset(i) => { chain-preset(i); }
+                }
+                if !has-selection: Rectangle {
+                    height: 308px;
+                    EmptyState {
+                        x: 0;
+                        y: 0;
                         art: 0;
                         compact: true;
                         title: "No preset loaded";
@@ -691,92 +1352,21 @@ export component MainWindow inherits Window {
                             clicked => { if lib-empty { show-import = true; } else { page-picked(3); } }
                         }
                     }
-                    if has-selection: VerticalLayout {
-                        padding-top: 6px;
-                        padding-bottom: 4px;
-                        spacing: 0px;
-
-                        // ---------- tone header
-                        RigHeader {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            mod-key: mod-key;
-                            nav-title: nav-title;
-                            selected-index: selected-index;
-                            hw-mode: hw-mode;
-                            ab-slot: ab-slot;
-                            ab-has-b: ab-has-b;
-                            connected: connected;
-                            ed-name: ed-name;
-                            ed-fav: ed-fav;
-                            ed-tags: ed-tags;
-                            ed-dirty: ed-dirty;
-                            ed-live: ed-live;
-                            ed-amp-name: ed-amp-name;
-                            ed-fx-on: ed-fx-on;
-                            ed-fx-all: ed-fx-all;
-                            can-undo: can-undo;
-                            can-redo: can-redo;
-                            tone-count: tones.length;
-                            rename(a) => { rename(a); }
-                            toggle-fav() => { toggle-fav(); }
-                            audition() => { audition(); }
-                            save() => { save(); }
-                            save-copy() => { save-copy(); }
-                            revert() => { revert(); }
-                            delete-tone() => { delete-tone(); }
-                            export-tone() => { export-tone(); }
-                            ab-picked(a) => { ab-picked(a); }
-                            tone-step(a) => { tone-step(a); }
-                            undo() => { undo(); }
-                            redo() => { redo(); }
-                            open-picker => { show-picker = true; }
-                            open-slot-picker => { show-slot-picker = true; }
-                            open-discord => { root.open-discord(); }
-                            open-tags => { show-tags = true; }
-                            focus-keys => { focus-keys(); }
-                        }
-
-                        Rectangle { height: 10px; }
-
-                        SignalChain {
-                            pedals: pedals;
-                            pedal-selected: pedal-selected;
-                            insp-open: insp-open;
-                            drop-ok: drop-ok;
-                            ed-chain-name: ed-chain-name;
-                            eq-post: root.eq-post;
-                            eq-position(post) => { root.eq-position(post); }
-                            ed-live: ed-live;
-                            chain-presets: chain-presets;
-                            knob-sel <=> knob-sel;
-                            chain-preset(i) => { chain-preset(i); }
-                            pedal-clicked(i) => { pedal-clicked(i); }
-                            pedal-toggled(i) => { pedal-toggled(i); }
-                            pedal-drag-start(i) => { pedal-drag-start(i); }
-                            pedal-dropped(a, b) => { pedal-dropped(a, b); }
-                            pedal-knob-set(i, k, x) => { pedal-knob-set(i, k, x); }
-                            pedal-knob-step(i, k, d) => { pedal-knob-step(i, k, d); }
-                        }
-                        Rectangle { vertical-stretch: 1; }
-                    }
                 }
 
-                // ---------- inspector: docked under the stage, always shows the selected block
+                // ---------- inspector: between the preset and the chain, always shows the selected block
                 dock := Rectangle {
                     vertical-stretch: 1;
-                    min-height: 280px;
+                    // the control panel of the amp stays in sight
+                    min-height: 340px;
                     clip: true;
-                    if insp-open: insp := Inspector {
-                        x: 0;
-                        y: 8px;
-                        width: parent.width;
-                        height: parent.height - 8px;
+                    if insp-open: PcStage {
+                        hw: true;
+                        kind: insp-is-amp ? 2 : 0;
+                        index: -1;
                         title: insp-title;
                         subtitle: insp-subtitle;
-                        hue: insp-hue;
-                        kind: insp-kind;
-                        ink: insp-ink;
+                        glyph: insp-kind;
                         has-sw: insp-has-sw;
                         on: insp-on;
                         variant: insp-variant;
@@ -787,11 +1377,11 @@ export component MainWindow inherits Window {
                         params-h: insp-params-h;
                         cols: insp-cols;
                         head-row: insp-head-row;
-                        is-amp: insp-is-amp;
                         amp-family: ed-amp-family;
                         amp-var: ed-amp-var;
                         gen3: ed-gen3;
-                        dsp-voicing: dsp-voicing;
+                        // colour and graphic of the pedal on the strip below
+                        look: { hue: insp-hue, print: insp-ink, ink: insp-ink, art: insp-art };
                         extra: insp-extra;
                         eq-curve: insp-eq-curve;
                         eq-fill: insp-eq-fill;
@@ -801,17 +1391,17 @@ export component MainWindow inherits Window {
                         tap => { root.tap(); }
                         toggle(v) => { insp-toggle(v); }
                         variant-picked(i) => { insp-variant-picked(i); }
-                        type-request => {
-                            opt-x = insp.anchor-x;
-                            opt-y = insp.anchor-y;
+                        type-request(x, y) => {
+                            opt-x = x;
+                            opt-y = y;
                             opt-anchored = true;
                             insp-type-request();
                         }
                         section-picked(i) => { insp-section-picked(i); }
                         param(i, v) => { insp-param(i, v); }
-                        enum-request(i) => {
-                            opt-x = insp.anchor-x;
-                            opt-y = insp.anchor-y;
+                        enum-request(i, x, y) => {
+                            opt-x = x;
+                            opt-y = y;
                             opt-anchored = true;
                             insp-enum-request(i);
                         }
@@ -821,10 +1411,30 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // ---------- amp channels, under the inspector (only when an amp is there to talk to)
+                if has-selection: SignalChain {
+                    pedals: pedals;
+                    pedal-selected: pedal-selected;
+                    // as `PcStage.glow`
+                    amp-glow: ed-amp-family < 0 ? T.accent : T.drive(ed-amp-family == 5 ? 2 : ed-amp-family >= 2 ? ed-amp-family + 1 : ed-amp-family);
+                    insp-open: insp-open;
+                    drop-ok: drop-ok;
+                    ed-live: ed-live;
+                    knob-sel <=> knob-sel;
+                    pedal-clicked(i) => { pedal-clicked(i); }
+                    pedal-toggled(i) => { pedal-toggled(i); }
+                    pedal-drag-start(i) => { pedal-drag-start(i); }
+                    pedal-dropped(a, b) => { pedal-dropped(a, b); }
+                    pedal-knob-set(i, k, x) => { pedal-knob-set(i, k, x); }
+                    pedal-knob-step(i, k, d) => { pedal-knob-step(i, k, d); }
+                }
+
+                // ---------- amp channels, under the chain (only when an amp is there to talk to)
                 if connected && hw-mode: HorizontalLayout {
                     height: 48px;
-                    padding-top: 8px;
+                    padding-top: 6px;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-bottom: 2px;
                     spacing: 4px;
                     for sl[i] in slots: SlotChip {
                         horizontal-stretch: 1;
@@ -907,23 +1517,7 @@ export component MainWindow inherits Window {
                     vertical-stretch: 1;
                     engine: !T.hw && audio-running;
                     cards: pcfx-cards;
-                    studio <=> root.show-rack;
-                    rows: root.rack-rows;
-                    assets: root.rack-assets;
-                    cab: root.cab-mix;
-                    cab-edit(op,v) => { root.cab-action(op,v); }
-                    dual: root.dual;
-                    a-level: root.a-level;
-                    b-level: root.b-level;
-                    dual-edit(op,v) => { root.dual-action(op,v); }
-                    asset(op,k,p) => { root.asset-action(op,k,p); }
-                    tone: root.has-selection ? root.ed-name : "";
-                    dirty: root.ed-dirty;
-                    can-undo: root.rack-undo;
-                    can-redo: root.rack-redo;
-                    unsupported: root.rack-unsupported;
-                    action(op,i,v) => { root.rack-action(op,i,v); }
-                    save => { root.save(); }
+                    back => { page-picked(0); }
                     bpm: pcfx-bpm;
                     toggled(c) => { pcfx-toggled(c); }
                     set(c, i, v) => { pcfx-set(c, i, v); }
@@ -977,6 +1571,14 @@ export component MainWindow inherits Window {
                 }
 
 
+                // ============================================= page: Recorder, MIDI learn
+                if page == 8: RecorderPage {
+                    vertical-stretch: 1;
+                    engine-request => { mode-picked(false); }
+                    focus-keys => { focus-keys(); }
+                }
+                if page == 9: MidiPage { vertical-stretch: 1; }
+
                 // ============================================= page: Practice
                 if page == 6: PracticePage {
                     focus-keys => { focus-keys(); }
@@ -1016,6 +1618,9 @@ export component MainWindow inherits Window {
                     kit-swing: kit-swing;
                     kit-human: kit-human;
                     kit-fills: kit-fills;
+                    tuner-note: tuner-note + tuner-octave;
+                    tuner-cents: tuner-cents;
+                    tuner-active: tuner-active;
                     ir-name: ir-name;
                     di-name: di-name;
                     tab: practice-tab;
@@ -1025,11 +1630,13 @@ export component MainWindow inherits Window {
                     }
                     drum-toggled(o) => { root.drum-toggled(o); }
                     drum-pattern-picked(i) => { root.drum-pattern-picked(i); }
+                    groove-step(d) => { root.groove-step(d); }
                     user-slot-picked(i) => { root.user-slot-picked(i); }
                     user-len-picked(n) => { root.user-len-picked(n); }
                     user-copy => { root.user-copy(); }
                     user-clear => { root.user-clear(); }
-                    drum-cell(r, st, v) => { root.drum-cell(r, st, v); }
+                    groove-edit => { root.groove-edit(); }
+                    drum-paint(r, a, b, v) => { root.drum-paint(r, a, b, v); }
                     bpm-changed(b) => { root.bpm-changed(b); }
                     tap => { root.tap(); }
                     time-sig-picked(i) => { root.time-sig-picked(i); }
@@ -1052,7 +1659,9 @@ export component MainWindow inherits Window {
                 // ---------- status bar: Practice key, looper / drum state, tuner readout
                 PracticeDrawer {
                     open: page == 6;
-                    engine: !T.hw && audio-running;
+                    inset: root.pc-rig || (root.edge-page && page != 0) ? 16px : 0px;
+                    // Jam shows all of it, larger
+                    engine: !T.hw && audio-running && !(page == 6 && practice-tab == 0);
                     loop-state: loop-state;
                     loop-time: loop-time;
                     loop-wait: loop-wait;
@@ -1066,7 +1675,8 @@ export component MainWindow inherits Window {
                     engine-request => { mode-picked(false); }
                 }
                 // ---------- subtle footer: version, update, sponsor, Discord, GitHub star
-                Rectangle {
+                // the PC rig gives its height to the stage, unless there is an update to offer
+                if !root.pc-rig || new-version != "": Rectangle {
                     height: 38px;
                     Rectangle {
                         y: 0px;
@@ -1075,8 +1685,8 @@ export component MainWindow inherits Window {
                         background: T.line;
                     }
                     HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
+                        padding-left: root.edge-page ? 14px : 6px;
+                        padding-right: root.edge-page ? 14px : 6px;
                         padding-top: 2px;
                         spacing: 10px;
                         HorizontalLayout {
@@ -1165,6 +1775,7 @@ export component MainWindow inherits Window {
 
         if show-unsaved: UnsavedDialog {
             name: ed-name;
+            takes: unsaved-takes;
             dismissed => { unsaved-choice(2); }
             choice(c) => { unsaved-choice(c); }
         }
@@ -1296,6 +1907,20 @@ export component MainWindow inherits Window {
                 root.loop-import(p);
                 show-loop-import = false;
             }
+        }
+
+        if show-match: MatchDialog {
+            name: match-name;
+            on: match-on;
+            amount: match-amount;
+            progress: match-progress;
+            cab: match-cab;
+            dismissed => { show-match = false; }
+            start(p) => {
+                root.match-action("start", p);
+                show-match = false;
+            }
+            action(op, v) => { root.match-action(op, v); }
         }
 
         if show-import: ImportDialog {

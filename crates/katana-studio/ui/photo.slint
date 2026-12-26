@@ -1,0 +1,56 @@
+// Photographed gear of the stage. The pictures are rendered ahead of time (crates/katana-art/blender)
+// and cut to size by src/photo.rs, which also paints them. Every call gets sizes in logical
+// pixels and the scale of the window, so that a bitmap is shown pixel for pixel: the software
+// renderer does not filter scaled ones.
+import { CabFront, GearLook } from "types.slint";
+
+export global Photo {
+    /// Boards of a stage from above (true), or the studio with its floor.
+    pure callback room(bool, length, length, float) -> image;
+    /// The club of AMP mode, its lamps in the colour of the amp type.
+    pure callback club(color, length, length, float) -> image;
+    /// Luminous lines on the cloth of its amplifier, transparent elsewhere.
+    pure callback waves(color, length, length, float) -> image;
+    /// The boards under a pedal of AMP mode with lamps in the colour of the block.
+    pure callback boards(color, length, length, float) -> image;
+    /// Pedal of AMP mode with 72 px of shadow around it: box, control deck and pane, behind it the
+    /// graphic of `look` in its colour, dark while the pedal is off. Then width, height, and where
+    /// the deck ends: its lower edge, or its right one when the flag is set (as large as the pedal:
+    /// no pane). Then centre and width of the graphic.
+    pure callback haze-pedal(GearLook, bool, length, length, length, bool, length, length, length, float) -> image;
+    /// The same small, for `PedalView`, with 10 px of shadow: number of the graphic, colour, on.
+    pure callback haze-mini(int, color, bool, length, length, float) -> image;
+    /// Box of a unit of the Practice page, one side of it 60 px wide with 20 px of shadow: 0 top,
+    /// 1 bottom, 2 left, 3 right, the last two between the others. Then size of the box.
+    pure callback unit(int, length, length, float) -> image;
+    /// Opening in it with 12 px of rim around it: smoked glass (true) or brushed metal.
+    pure callback inset(bool, length, length, float) -> image;
+    /// Rubber key with 10 px of shadow around it: colour and brightness (0 to 1) of its light.
+    pure callback pad(color, float, length, length, float) -> image;
+    /// The amplifier of AMP mode among them: colour of its lines, size, height of the panel.
+    pure callback mini-amp(color, length, length, length, float) -> image;
+    /// Enclosure with 72 px of shadow around it. `plate`: 0 the pedal of `look`, 1 a dark console
+    /// plate, 2 a rack panel. Then width, height, and the size of the foot, which is the lower
+    /// part, or the right one when the flag is set.
+    pure callback body(GearLook, int, length, length, length, bool, float) -> image;
+    /// Amp by PC voicing or `AmpArt.haze`: width and height of its front, height of its control panel. The picture
+    /// has 44 px more at the top, where the upper side of the box shows.
+    pure callback head(int, length, length, length, float) -> image;
+    /// The cabinet under a head.
+    pure callback stack(int, length, length, float) -> image;
+    /// How large the front of a cabinet is in its picture; every one has proportions of its own.
+    pure callback front(GearLook) -> CabFront;
+    /// The cabinet of `look`. The size includes its top, 40 px above the front.
+    pure callback cab(GearLook, length, length, float) -> image;
+    /// 0 aluminium, 1 black, 2 cream, 3 gold; position 0 to 1; size
+    pure callback knob(int, float, length, float) -> image;
+    /// GearIcon.kind
+    pure callback icon(int, GearLook, length, length, float) -> image;
+    pure callback part(string, length, length, float) -> image;
+}
+
+/// One of the small things: switches, lamps, screws, cables.
+export component Part inherits Image {
+    in property <string> name;
+    source: Photo.part(root.name, root.width, root.height, 1px / 1phx);
+}

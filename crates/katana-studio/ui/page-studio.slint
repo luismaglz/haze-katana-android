@@ -1,0 +1,458 @@
+// Recorder and MIDI learn of PC mode. State and callbacks live in the two globals, filled by
+// src/studio.rs, so the main window only places the pages.
+import { ListView } from "std-widgets.slint";
+import { T } from "theme.slint";
+import { Photo } from "photo.slint";
+import { Ink, Unit, Inset, Print, PadKey, EraseKey, Dial, FaderH } from "practice-gear.slint";
+
+export struct RecTrack {
+    name: string,
+    level: float,       // 0..1 of the fader, 0.667 = 0 dB
+    level-text: string,
+    pan: float,         // -1..1
+    mute: bool,
+    solo: bool,
+    arm: bool,
+    reamp: bool,
+    fill: float,        // take length on the shared ruler, 0..1
+    peak: float,
+    length: string,
+}
+
+export global Rec {
+    in property <[RecTrack]> tracks;
+    /// 0 stop, 1 play, 2 record
+    in property <int> transport;
+    in property <string> time: "0:00.0";
+    in property <string> total: "0:00.0";
+    in property <float> playhead;
+    in property <bool> overdub;
+    /// the engine runs and the takes match its sample rate
+    in property <bool> ready;
+    in property <string> status;
+    in property <bool> exporting;
+    /// bar, beat and sixteenth of the playhead
+    in property <string> bars: "001.1.1";
+    /// of the playback: 0.5 to 2, and the same as a fader that has 1 in the middle
+    in property <float> speed: 1;
+    in property <float> speed-at: 0.5;
+    /// semitones
+    in property <int> pitch;
+    in property <bool> looped;
+    /// the loop on the ruler of the lanes, 0..1
+    in property <float> loop-from;
+    in property <float> loop-to;
+    callback set-speed(float);
+    callback set-pitch(int);
+    callback set-looped(bool);
+    /// a mark of the loop at the playhead: 0 its start, 1 its end, 2 both away
+    callback mark(int);
+    /// to a place on the ruler, 0..1
+    callback seek(float);
+    /// a sound file on a track, to play to
+    callback import(int, string);
+    callback set-transport(int);
+    callback rewind();
+    callback set-overdub(bool);
+    callback export();
+    /// -1: every track
+    callback clear(int);
+    callback set-level(int, float);
+    callback set-pan(int, float);
+    /// "arm", "mute", "solo", "reamp"
+    callback toggle(int, string);
+}
+
+export struct MidiRow {
+    id: int,
+    section: string,
+    name: string,
+    binding: string,
+    bound: bool,
+    learning: bool,
+    /// on/off targets: what a CC does ("" for the rest)
+    mode: string,
+}
+
+export global Midi {
+    in property <[MidiRow]> rows;
+    in property <string> status;
+    callback learn(int);
+    callback remove(int);
+    callback mode(int);
+    callback rescan();
+}
+
+/// Horizontal fader; double-click goes back to `home`.
+export component Slider inherits TouchArea {
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> home;
+    in property <color> tint: T.accent;
+    callback changed-to(float);
+    property <float> at: (value - minimum) / (maximum - minimum);
+    height: 22px;
+    mouse-cursor: pointer;
+    function set(x: length) {
+        root.changed-to(root.minimum + clamp((x - 6px) / (root.width - 12px), 0, 1) * (root.maximum - root.minimum));
+    }
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { set(self.mouse-x); }
+    }
+    moved => { if self.pressed { set(self.mouse-x); } }
+    double-clicked => { root.changed-to(root.home); }
+    Rectangle { x: 6px; width: parent.width - 12px; height: 4px; y: (parent.height - self.height) / 2; border-radius: 2px; background: T.well; }
+    Rectangle { x: 6px + clamp(root.at, 0, 1) * (parent.width - 12px) - self.width / 2; width: 10px; height: 18px; y: 2px; border-radius: 3px; background: root.has-hover || root.pressed ? root.tint.brighter(0.25) : root.tint; }
+}
+
+/// Boards of the stage, edge to edge.
+component Boards inherits Rectangle {
+    min-height: 0px;
+    preferred-height: 0px;
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: Photo.room(true, root.width, root.height, 1px / 1phx);
+    }
+    @children
+}
+
+/// Field for a path, behind glass.
+component PathField inherits Inset {
+    in property <string> hint;
+    in-out property <string> text <=> input.text;
+    callback accepted;
+    callback done;
+    glass: true;
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: 100%;
+        color: Ink.cream;
+        font-size: 13px;
+        single-line: true;
+        vertical-alignment: center;
+        accepted => { root.accepted(); self.clear-focus(); root.done(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape { self.clear-focus(); root.done(); return accept; }
+            reject
+        }
+    }
+    if input.text == "" && !input.has-focus: Text { x: 12px; text: root.hint; color: Ink.soft; font-size: 13px; vertical-alignment: center; }
+    if input.has-focus: Rectangle { border-radius: 6px; border-width: 1px; border-color: T.accent; }
+}
+
+/// A multitrack: transport and playback on top, below it the tracks as one machine. Names and arm
+/// keys, the tape behind glass, and the mixer stand in rows of the same height.
+export component RecorderPage inherits Boards {
+    callback engine-request();
+    callback focus-keys();
+    property <bool> has-takes: Rec.tracks[0].fill > 0 || Rec.tracks[1].fill > 0 || Rec.tracks[2].fill > 0 || Rec.tracks[3].fill > 0
+        || Rec.tracks[4].fill > 0 || Rec.tracks[5].fill > 0 || Rec.tracks[6].fill > 0 || Rec.tracks[7].fill > 0;
+    /// the track a backing track goes to
+    property <int> onto: 7;
+    property <bool> importing;
+    VerticalLayout {
+        // the page has the size of the window, not the one of its content
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        padding: 16px;
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        Unit {
+            height: 146px;
+            HorizontalLayout {
+                padding: 15px;
+                spacing: 15px;
+                Inset {
+                    glass: true;
+                    width: clamp(root.width * 0.23, 270px, 380px);
+                    Text {
+                        x: 18px;
+                        y: 12px;
+                        text: Rec.time;
+                        color: Rec.transport == 2 ? T.led-red : Rec.transport == 1 ? T.led-green : T.accent;
+                        font-family: T.mono;
+                        font-size: 46px;
+                        font-weight: 700;
+                    }
+                    Text { x: parent.width - self.width - 16px; y: 16px; text: Rec.bars; color: Ink.cream; font-family: T.mono; font-size: 14px; font-weight: 700; }
+                    Text { x: parent.width - self.width - 16px; y: 40px; text: "/ " + Rec.total; color: Ink.soft; font-family: T.mono; font-size: 13px; }
+                    Text {
+                        x: 18px;
+                        y: 74px;
+                        width: parent.width - 34px;
+                        height: 36px;
+                        text: Rec.status != "" ? Rec.status : Rec.transport == 2 ? "Recording" : Rec.transport == 1 ? "Playing" : "Stopped";
+                        color: Ink.soft;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+                Inset {
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        padding: 14px;
+                        spacing: 14px;
+                        VerticalLayout {
+                            spacing: 10px;
+                            HorizontalLayout {
+                                height: 44px;
+                                spacing: 8px;
+                                PadKey { width: 48px; text: "|◀"; tip: "To start"; enabled: Rec.ready && Rec.transport != 2; clicked => { Rec.rewind(); } }
+                                PadKey {
+                                    width: 112px;
+                                    text: Rec.transport != 0 ? "■  STOP" : "▶  PLAY";
+                                    font-size: 14px;
+                                    hue: T.led-green;
+                                    enabled: Rec.ready;
+                                    active: Rec.transport == 1;
+                                    clicked => { Rec.set-transport(Rec.transport != 0 ? 0 : 1); }
+                                }
+                                PadKey {
+                                    width: 112px;
+                                    text: "●  REC";
+                                    font-size: 14px;
+                                    hue: T.led-red;
+                                    enabled: Rec.ready && !Rec.exporting;
+                                    inviting: Rec.ready && !Rec.exporting;
+                                    active: Rec.transport == 2;
+                                    clicked => { Rec.set-transport(2); }
+                                }
+                            }
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 8px;
+                                if !Rec.ready && T.hw: PadKey { width: 160px; text: "Use the PC engine"; hue: T.cyan; inviting: true; clicked => { root.engine-request(); } }
+                                if !Rec.ready && !T.hw: PadKey { width: 160px; text: "Start audio"; hue: T.cyan; inviting: true; clicked => { root.engine-request(); } }
+                                if Rec.ready: PadKey { width: 80px; text: "Overdub"; font-size: 12px; active: Rec.overdub; tip: "Add to the armed tracks instead of replacing them"; clicked => { Rec.set-overdub(!Rec.overdub); } }
+                                if Rec.ready: PadKey { width: 56px; text: "Loop"; font-size: 12px; active: Rec.looped; tip: "Play a part over and over"; clicked => { Rec.set-looped(!Rec.looped); } }
+                                if Rec.ready && Rec.looped: PadKey { width: 52px; text: "Start"; font-size: 12px; tip: "The loop starts at the playhead"; clicked => { Rec.mark(0); } }
+                                if Rec.ready && Rec.looped: PadKey { width: 46px; text: "End"; font-size: 12px; tip: "The loop ends at the playhead"; clicked => { Rec.mark(1); } }
+                                if Rec.ready && Rec.looped: PadKey { width: 46px; text: "All"; font-size: 12px; tip: "Loop the whole song"; clicked => { Rec.mark(2); } }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Dial {
+                                size: 52px;
+                                name: "Speed"; at: round(Rec.speed-at * 100);
+                                display: round(Rec.speed * 100) + " %";
+                                changed(v) => { Rec.set-speed(v / 100); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Dial {
+                                size: 52px;
+                                name: "Pitch"; from: -12; to: 12; at: Rec.pitch;
+                                display: Rec.pitch == 0 ? "Original" : (Rec.pitch > 0 ? "+" : "") + Rec.pitch + " st";
+                                changed(v) => { Rec.set-pitch(v); }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                PadKey { width: 104px; text: "Import song"; font-size: 12px; active: root.importing; tip: "A backing track to play to"; clicked => { root.importing = !root.importing; } }
+                                PadKey { width: 104px; text: Rec.exporting ? "Exporting…" : "Export WAV"; font-size: 12px; enabled: !Rec.exporting && Rec.transport != 2; clicked => { Rec.export(); } }
+                            }
+                            HorizontalLayout {
+                                height: 36px;
+                                Rectangle { width: 112px; }
+                                EraseKey { width: 104px; label: "Clear all"; font-size: 12px; enabled: Rec.transport == 0 && !Rec.exporting; confirmed => { Rec.clear(-1); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.importing: Unit {
+            height: 84px;
+            HorizontalLayout {
+                padding: 22px;
+                spacing: 15px;
+                song := PathField {
+                    horizontal-stretch: 1;
+                    hint: "Paste the path of a .wav file";
+                    accepted => { Rec.import(root.onto, self.text); }
+                    done => { root.focus-keys(); }
+                }
+                PadKey { width: 120px; text: "Onto track " + (root.onto + 1); tip: "Click for the next track"; clicked => { root.onto = mod(root.onto + 1, 8); } }
+                PadKey { width: 96px; text: "Import"; inviting: self.enabled; enabled: Rec.ready && Rec.transport == 0 && song.text != ""; clicked => { Rec.import(root.onto, song.text); root.focus-keys(); } }
+            }
+        }
+        Unit {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 15px;
+                padding-bottom: 8px;
+                spacing: 6px;
+                tracks := HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 15px;
+                    names := Inset {
+                        width: 130px;
+                        min-height: 280px;
+                        for t[i] in Rec.tracks: Rectangle {
+                            x: 0;
+                            y: 6px + i * names.line;
+                            width: names.width;
+                            height: names.line;
+                            Print { x: 14px; text: t.name; font-size: 13px; letter-spacing: 0px; color: t.arm || t.fill > 0 ? Ink.cream : Ink.soft; }
+                            PadKey {
+                                x: parent.width - self.width - 12px;
+                                width: 44px;
+                                height: min(40px, parent.height - 8px);
+                                text: "●";
+                                hue: T.led-red;
+                                active: t.arm;
+                                tip: "Record on this track";
+                                clicked => { Rec.toggle(i, "arm"); }
+                            }
+                        }
+                        property <length> line: (self.height - 12px) / 8;
+                    }
+                    Inset {
+                        glass: true;
+                        horizontal-stretch: 1;
+                        for t[i] in Rec.tracks: lane := Rectangle {
+                            property <bool> used: t.fill > 0;
+                            x: 4px;
+                            y: 6px + i * names.line;
+                            width: parent.width - 8px;
+                            height: names.line;
+                            clip: true;
+                            background: t.arm ? T.led-red.with-alpha(0.10) : mod(i, 2) == 0 ? #ffffff08 : transparent;
+                            Rectangle {
+                                x: 0;
+                                y: 5px;
+                                width: parent.width * t.fill;
+                                height: parent.height - 10px;
+                                border-radius: 4px;
+                                background: T.accent.with-alpha(t.mute ? 0.12 : 0.34);
+                                border-width: 1px;
+                                border-color: T.accent.with-alpha(t.mute ? 0.2 : 0.7);
+                            }
+                            Rectangle { x: 0; y: parent.height - 4px; width: parent.width * min(1, t.peak); height: 3px; background: T.led-green; }
+                            Text { x: 12px; text: lane.used ? t.length : t.arm ? "Ready to record" : "Empty"; color: lane.used || t.arm ? Ink.cream : Ink.faint; font-size: 12.5px; vertical-alignment: center; }
+                            if Rec.looped: Rectangle { x: parent.width * Rec.loop-from; width: parent.width * (Rec.loop-to - Rec.loop-from); y: 0; height: 3px; background: T.accent; }
+                            if lane.used: Rectangle { x: (parent.width - self.width) * Rec.playhead; width: 2px; background: Ink.cream; }
+                            TouchArea {
+                                enabled: Rec.transport != 2;
+                                clicked => { Rec.seek(self.mouse-x / self.width); }
+                                moved => { if self.pressed { Rec.seek(clamp(self.mouse-x / self.width, 0, 1)); } }
+                            }
+                        }
+                    }
+                    // an empty track has nothing to set yet, so it shows no controls;
+                    // with no takes at all the lanes get the whole width
+                    if root.has-takes: Inset {
+                        width: root.width < 1400px ? 560px : 660px;
+                        for t[i] in Rec.tracks: HorizontalLayout {
+                            visible: t.fill > 0;
+                            property <length> key: min(40px, names.line - 8px);
+                            x: 0;
+                            y: 6px + i * names.line;
+                            width: parent.width;
+                            height: names.line;
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            VerticalLayout { alignment: center; PadKey { width: 40px; height: key; text: "M"; hue: T.led-yellow; active: t.mute; tip: "Mute"; clicked => { Rec.toggle(i, "mute"); } } }
+                            VerticalLayout { alignment: center; PadKey { width: 40px; height: key; text: "S"; hue: T.led-green; active: t.solo; tip: "Solo"; clicked => { Rec.toggle(i, "solo"); } } }
+                            Rectangle {
+                                horizontal-stretch: 3;
+                                FaderH { x: 0; y: (parent.height - self.height) / 2; width: parent.width; home: 0.66667; value: t.level; moved(v) => { Rec.set-level(i, v); } reset => { Rec.set-level(i, 0.66667); } }
+                            }
+                            Print { width: 50px; text: t.level-text; font-family: T.mono; letter-spacing: 0px; }
+                            Rectangle {
+                                horizontal-stretch: 2;
+                                FaderH { x: 0; y: (parent.height - self.height) / 2; width: parent.width; home: 0.5; centred: true; value: (t.pan + 1) / 2; moved(v) => { Rec.set-pan(i, v * 2 - 1); } reset => { Rec.set-pan(i, 0); } }
+                            }
+                            Print { width: 36px; text: abs(t.pan) < 0.01 ? "C" : (t.pan < 0 ? "L " : "R ") + round(abs(t.pan) * 100); font-family: T.mono; letter-spacing: 0px; }
+                            VerticalLayout { alignment: center; PadKey { width: 66px; height: key; text: "Re-amp"; font-size: 12px; active: t.reamp; enabled: t.reamp || Rec.transport == 0; tip: "Play this take's dry signal through the rig"; clicked => { Rec.toggle(i, "reamp"); } } }
+                            VerticalLayout { alignment: center; EraseKey { width: 62px; height: key; label: "Clear"; font-size: 12px; enabled: Rec.transport == 0 && !Rec.exporting; confirmed => { Rec.clear(i); } } }
+                        }
+                    }
+                }
+                Print {
+                    height: 20px;
+                    text: "Takes are saved when you stop. Recording on a track replaces its take. Up to 5 minutes per track, about 35 MB a minute.";
+                    color: Ink.soft;
+                    font-weight: 400;
+                    letter-spacing: 0px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+export component MidiPage inherits Boards {
+    // name, control and keys of a row belong together: no wider than one can read across
+    Unit {
+        x: (parent.width - self.width) / 2;
+        y: 16px;
+        width: min(parent.width - 40px, 1120px);
+        height: parent.height - 28px;
+        VerticalLayout {
+            padding: 15px;
+            spacing: 15px;
+            Inset {
+                height: 58px;
+                HorizontalLayout {
+                    padding: 11px;
+                    padding-left: 16px;
+                    spacing: 14px;
+                    Print { text: "MIDI LEARN"; }
+                    Print { text: Midi.status; color: Ink.soft; font-weight: 400; font-size: 13px; letter-spacing: 0px; horizontal-stretch: 1; overflow: elide; }
+                    PadKey { width: 96px; text: "Rescan"; clicked => { Midi.rescan(); } }
+                }
+            }
+            Inset {
+                glass: true;
+                vertical-stretch: 1;
+                ListView {
+                    x: 6px;
+                    y: 6px;
+                    width: parent.width - 12px;
+                    height: parent.height - 12px;
+                    for row[i] in Midi.rows: VerticalLayout {
+                        if row.section != "": Rectangle { height: 36px; Print { x: 14px; y: 12px; height: 20px; text: row.section; color: T.accent; } }
+                        Rectangle {
+                            height: 46px;
+                            background: row.learning ? T.accent.with-alpha(0.16) : transparent;
+                            Rectangle { y: parent.height - 1px; height: 1px; background: #ffffff10; }
+                            HorizontalLayout {
+                                padding: 7px;
+                                padding-left: 14px;
+                                padding-right: 18px;
+                                spacing: 10px;
+                                Print { text: row.name; font-size: 13.5px; font-weight: 600; letter-spacing: 0px; horizontal-stretch: 1; overflow: elide; }
+                                Text { text: row.learning ? "move a control or press a switch…" : row.binding; color: row.learning ? T.accent-hi : row.bound ? T.accent : Ink.faint; font-size: 13px; font-family: T.mono; vertical-alignment: center; horizontal-alignment: right; }
+                                if row.bound && row.mode != "": PadKey { width: 72px; text: row.mode; font-size: 12px; tip: "Press: each press toggles. Follow: on while the CC is 64 or more"; clicked => { Midi.mode(row.id); } }
+                                PadKey { width: 76px; text: row.learning ? "Cancel" : "Learn"; font-size: 12px; active: row.learning; clicked => { Midi.learn(row.id); } }
+                                PadKey { width: 82px; text: "Remove"; font-size: 12px; enabled: row.bound; clicked => { Midi.remove(row.id); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -8,6 +8,7 @@ mod map_gen;
 mod map_gen3;
 pub mod model;
 pub mod patch;
+pub mod preset;
 pub mod sysex;
 pub mod tsl;
 

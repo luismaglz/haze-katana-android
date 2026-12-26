@@ -155,7 +155,7 @@ pub fn diatonic(midi: f32, key: i32, minor: bool, steps: i32) -> f32 {
 
 /// Topology-preserving state-variable filter (resonant low / band pass).
 #[derive(Clone, Copy, Default)]
-struct Svf {
+pub(crate) struct Svf {
     ic1: f32,
     ic2: f32,
     a1: f32,
@@ -165,7 +165,7 @@ struct Svf {
 }
 
 impl Svf {
-    fn set(&mut self, f: f32, q: f32, fs: f32) {
+    pub(crate) fn set(&mut self, f: f32, q: f32, fs: f32) {
         let g = (PI * f.clamp(20.0, fs * 0.45) / fs).tan();
         self.k = 1.0 / q.max(0.3);
         self.a1 = 1.0 / (1.0 + g * (g + self.k));
@@ -174,7 +174,7 @@ impl Svf {
     }
     /// (low pass, normalised band pass)
     #[inline]
-    fn tick(&mut self, x: f32) -> (f32, f32) {
+    pub(crate) fn tick(&mut self, x: f32) -> (f32, f32) {
         let v3 = x - self.ic2;
         let v1 = self.a1 * self.ic1 + self.a2 * v3;
         let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;
