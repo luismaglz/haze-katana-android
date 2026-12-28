@@ -2773,11 +2773,27 @@ impl App {
         self.stop_engine();
         self.sync_dsp();
         self.dsp.set(haze_dsp::P::Source, self.di_on as i32 as f32);
-        let mut res = haze_dsp::Engine::start(self.dsp.clone(), &self.audio_cfg);
-        if let (Err(err), Some(want)) = (&res, self.audio_cfg.input.clone()) {
+        #[cfg(target_os = "android")]
+        let audio_cfg = if self.audio_cfg.input.is_some()
+            && !crate::android::ensure_record_audio_permission()
+        {
+            self.toast(
+                "Grant microphone permission and reselect input — playing DI",
+                true,
+            );
+            let mut cfg = self.audio_cfg.clone();
+            cfg.input = None;
+            cfg
+        } else {
+            self.audio_cfg.clone()
+        };
+        #[cfg(not(target_os = "android"))]
+        let audio_cfg = self.audio_cfg.clone();
+        let mut res = haze_dsp::Engine::start(self.dsp.clone(), &audio_cfg);
+        if let (Err(err), Some(want)) = (&res, audio_cfg.input.clone()) {
             // input gone (unplugged / busy): keep the app usable on the DI player
             self.toast(format!("Input {want}: {err} — playing DI"), true);
-            let mut cfg = self.audio_cfg.clone();
+            let mut cfg = audio_cfg.clone();
             cfg.input = None;
             res = haze_dsp::Engine::start(self.dsp.clone(), &cfg);
         }

@@ -1,7 +1,9 @@
 package com.haze.katana
 
+import android.Manifest
 import android.app.NativeActivity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -69,6 +71,16 @@ class MainActivity : NativeActivity() {
     fun closeKatanaMidi() = midiBridge.close()
 
     // Called from Rust (crates/katana-studio/src/android.rs) via JNI
+    fun ensureRecordAudioPermission(): Boolean {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            return true
+        }
+        runOnUiThread {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1001)
+        }
+        return false
+    }
+
     fun openUrl(url: String): Boolean = try {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

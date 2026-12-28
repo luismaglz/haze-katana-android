@@ -37,6 +37,16 @@ fn with_activity<T>(f: impl FnOnce(&mut jni::JNIEnv<'_>, &JObject<'_>) -> Option
     res
 }
 
+pub fn ensure_record_audio_permission() -> bool {
+    with_activity(|env, activity| {
+        env.call_method(activity, "ensureRecordAudioPermission", "()Z", &[])
+            .ok()?
+            .z()
+            .ok()
+    })
+    .unwrap_or(false)
+}
+
 pub fn open_browser(url: &str) -> bool {
     with_activity(|env, activity| {
         let jurl = env.new_string(url).ok()?;
