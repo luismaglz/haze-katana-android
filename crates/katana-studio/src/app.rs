@@ -6815,6 +6815,17 @@ pub fn start_telemetry() {
     });
 }
 
+#[cfg(target_os = "android")]
+pub(crate) fn on_audio_permission_granted() {
+    let _ = slint::invoke_from_event_loop(|| {
+        with_app(|a| {
+            if a.audio_cfg.input.is_some() {
+                a.start_engine();
+            }
+        });
+    });
+}
+
 /// Window only: ask GitHub (once a day) whether there is a newer release.
 pub fn start_update_check() {
     let mut root = None;

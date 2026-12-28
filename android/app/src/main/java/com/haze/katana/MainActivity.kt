@@ -14,11 +14,16 @@ import android.view.WindowManager
 
 class MainActivity : NativeActivity() {
     companion object {
+        private const val REQ_RECORD_AUDIO = 1001
+
         init {
             // NativeActivity dlopens libhaze.so without registering it with the app ClassLoader;
             // load it via the JVM so KatanaMidiBridge external JNI callbacks resolve.
             System.loadLibrary("haze")
         }
+
+        @JvmStatic
+        external fun nativeOnAudioPermissionGranted()
     }
 
     private lateinit var midiBridge: KatanaMidiBridge
@@ -76,9 +81,22 @@ class MainActivity : NativeActivity() {
             return true
         }
         runOnUiThread {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1001)
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
         }
         return false
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_RECORD_AUDIO &&
+            grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        ) {
+            nativeOnAudioPermissionGranted()
+        }
     }
 
     fun openUrl(url: String): Boolean = try {

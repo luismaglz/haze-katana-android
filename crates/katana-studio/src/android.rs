@@ -52,6 +52,14 @@ pub fn ensure_record_audio_permission() -> bool {
     .unwrap_or(false)
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_haze_katana_MainActivity_nativeOnAudioPermissionGranted(
+    _env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+) {
+    crate::app::on_audio_permission_granted();
+}
+
 pub fn open_browser(url: &str) -> bool {
     with_activity(|env, activity| {
         let jurl = env.new_string(url).ok()?;
