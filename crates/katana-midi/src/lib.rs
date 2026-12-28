@@ -805,5 +805,10 @@ fn watch_hotplug(tx: Sender<Msg>) {
     });
 }
 
-#[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_os = "android")))]
+#[cfg(not(any(
+    target_os = "linux",
+    windows,
+    target_os = "macos",
+    target_os = "android"
+)))]
 fn watch_hotplug(_tx: Sender<Msg>) {}

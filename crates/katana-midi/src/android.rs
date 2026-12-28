@@ -19,8 +19,8 @@ fn with_activity<T>(
     f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
-        .map_err(|e| format!("android JavaVM: {e}"))?;
+    let vm =
+        unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("android JavaVM: {e}"))?;
     let mut env = vm
         .attach_current_thread()
         .map_err(|e| format!("attach JVM thread: {e}"))?;
