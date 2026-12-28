@@ -65,6 +65,7 @@ class KatanaMidiBridge(private val context: Context) {
     private var usbOutEndpoint: UsbEndpoint? = null
     private var usbReaderThread: Thread? = null
     private val usbReading = AtomicBoolean(false)
+    private val usbPermissionRequested = mutableSetOf<Int>()
 
     private val midiCallback = object : MidiManager.DeviceCallback() {
         override fun onDeviceAdded(device: MidiDeviceInfo) {
@@ -80,12 +81,36 @@ class KatanaMidiBridge(private val context: Context) {
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
+            val device: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+            }
             when (intent.action) {
                 UsbManager.ACTION_USB_DEVICE_ATTACHED,
-                UsbManager.ACTION_USB_DEVICE_DETACHED,
-                ACTION_USB_PERMISSION -> {
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    synchronized(lock) {
+                        if (device != null) {
+                            usbPermissionRequested.remove(device.deviceId)
+                        } else {
+                            usbPermissionRequested.clear()
+                        }
+                    }
                     Log.i(TAG, "USB event: ${intent.action}")
                     safeNotifyHotplug()
+                }
+                ACTION_USB_PERMISSION -> {
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    if (granted) {
+                        synchronized(lock) {
+                            if (device != null) usbPermissionRequested.remove(device.deviceId)
+                        }
+                        Log.i(TAG, "USB permission granted")
+                        safeNotifyHotplug()
+                    } else {
+                        Log.w(TAG, "USB permission denied; waiting for replug")
+                    }
                 }
             }
         }
@@ -248,19 +273,21 @@ class KatanaMidiBridge(private val context: Context) {
         val um = usbManager ?: return null
         val device = um.deviceList.values.firstOrNull { isKatanaUsbDevice(it) } ?: return null
         if (!um.hasPermission(device)) {
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
+            if (usbPermissionRequested.add(device.deviceId)) {
+                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val pi = PendingIntent.getBroadcast(
+                    context,
+                    0,
+                    Intent(ACTION_USB_PERMISSION).setPackage(context.packageName),
+                    flags,
+                )
+                um.requestPermission(device, pi)
+                Log.i(TAG, "Requested USB permission for ${device.productName ?: device.deviceName}")
             }
-            val pi = PendingIntent.getBroadcast(
-                context,
-                0,
-                Intent(ACTION_USB_PERMISSION).setPackage(context.packageName),
-                flags,
-            )
-            um.requestPermission(device, pi)
-            Log.i(TAG, "Requested USB permission for ${device.productName ?: device.deviceName}")
             return null
         }
 
