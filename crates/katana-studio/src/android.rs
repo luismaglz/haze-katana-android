@@ -19,8 +19,11 @@ fn android_main(app: AndroidApp) {
         .internal_data_path()
         .unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
     let _ = std::fs::create_dir_all(&base);
-    // Keep export_dir() and home_dir() callers inside app-private storage.
-    std::env::set_var("HOME", &base);
+    // Point HOME (used by export_dir()) at external app storage so exported .tsl/.haze files
+    // are reachable via file managers and USB/MTP without extra storage permissions.
+    let external = app.external_data_path().unwrap_or_else(|| base.clone());
+    let _ = std::fs::create_dir_all(&external);
+    std::env::set_var("HOME", &external);
 
     let root = base.join("katana-studio");
     let lib = Library::open(&root).expect("open katana library");
