@@ -11,6 +11,14 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 
 class MainActivity : NativeActivity() {
+    companion object {
+        init {
+            // NativeActivity dlopens libhaze.so without registering it with the app ClassLoader;
+            // load it via the JVM so KatanaMidiBridge external JNI callbacks resolve.
+            System.loadLibrary("haze")
+        }
+    }
+
     private lateinit var midiBridge: KatanaMidiBridge
 
     override fun onCreate(savedInstanceState: Bundle?) {
