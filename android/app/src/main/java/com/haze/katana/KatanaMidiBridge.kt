@@ -307,8 +307,9 @@ class KatanaMidiBridge(private val context: Context) {
                     )
                     um.requestPermission(device, pi)
                     Log.i(TAG, "Requested USB permission for ${device.productName ?: device.deviceName}")
+                    return null
                 }
-                return null
+                continue
             }
 
             val (iface, epIn, epOut) = findBulkMidiEndpoints(device) ?: continue
