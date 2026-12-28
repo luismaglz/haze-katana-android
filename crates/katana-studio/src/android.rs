@@ -5,9 +5,14 @@ use jni::objects::{JObject, JValue};
 use jni::JavaVM;
 use katana_core::Library;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+
+static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
 
 #[no_mangle]
 fn android_main(app: AndroidApp) {
+    let _ = ANDROID_APP.set(app.clone());
+    katana_midi::init_android_activity(app.vm_as_ptr(), app.activity_as_ptr());
     slint::android::init(app.clone()).expect("init slint android");
 
     let base = app
@@ -22,29 +27,28 @@ fn android_main(app: AndroidApp) {
     crate::run_gui(lib);
 }
 
-pub fn open_browser(url: &str) -> bool {
-    let ctx = ndk_context::android_context();
-    let Ok(vm) = (unsafe { JavaVM::from_raw(ctx.vm().cast()) }) else {
-        return false;
-    };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return false;
-    };
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let ok = env
-        .new_string(url)
-        .ok()
-        .and_then(|jurl| {
-            env.call_method(
-                &activity,
-                "openUrl",
-                "(Ljava/lang/String;)Z",
-                &[JValue::Object(&jurl.into())],
-            )
-            .ok()
-        })
-        .and_then(|v| v.z().ok())
-        .unwrap_or(false);
+fn with_activity<T>(f: impl FnOnce(&mut jni::JNIEnv<'_>, &JObject<'_>) -> Option<T>) -> Option<T> {
+    let app = ANDROID_APP.get()?;
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+    let res = f(&mut env, &activity);
     std::mem::forget(activity);
-    ok
+    res
+}
+
+pub fn open_browser(url: &str) -> bool {
+    with_activity(|env, activity| {
+        let jurl = env.new_string(url).ok()?;
+        env.call_method(
+            activity,
+            "openUrl",
+            "(Ljava/lang/String;)Z",
+            &[JValue::Object(&jurl.into())],
+        )
+        .ok()?
+        .z()
+        .ok()
+    })
+    .unwrap_or(false)
 }

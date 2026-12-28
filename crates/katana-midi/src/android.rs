@@ -3,10 +3,17 @@
 use crate::{Incoming, Link, Opened, Transport};
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
+use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 
 static INCOMING: Mutex<Option<Incoming>> = Mutex::new(None);
 static HOTPLUG_CB: OnceLock<Mutex<Option<Box<dyn Fn() + Send + 'static>>>> = OnceLock::new();
+static ANDROID_ACTIVITY: OnceLock<(usize, usize)> = OnceLock::new();
+
+/// Registers the `JavaVM` and `MainActivity` global ref from `android_activity::AndroidApp`.
+pub fn init_android_activity(vm: *mut c_void, activity: *mut c_void) {
+    let _ = ANDROID_ACTIVITY.set((vm as usize, activity as usize));
+}
 
 pub(crate) fn register_hotplug(cb: impl Fn() + Send + 'static) {
     let lock = HOTPLUG_CB.get_or_init(|| Mutex::new(None));
@@ -18,15 +25,17 @@ pub(crate) fn register_hotplug(cb: impl Fn() + Send + 'static) {
 fn with_activity<T>(
     f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let ctx = ndk_context::android_context();
-    let vm =
-        unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("android JavaVM: {e}"))?;
+    let &(vm_ptr, act_ptr) = ANDROID_ACTIVITY
+        .get()
+        .ok_or_else(|| "android activity not initialized".to_string())?;
+    let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }
+        .map_err(|e| format!("android JavaVM: {e}"))?;
     let mut env = vm
         .attach_current_thread()
         .map_err(|e| format!("attach JVM thread: {e}"))?;
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let activity = unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) };
     let res = f(&mut env, &activity);
-    // Do not drop the global activity ref owned by ndk-context.
+    // Do not drop the global activity ref owned by AndroidApp.
     std::mem::forget(activity);
     res
 }
