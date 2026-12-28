@@ -43,4 +43,18 @@ class KatanaMidiBridgeTest {
             assertArrayEquals(msg, decoded[0])
         }
     }
+
+    @Test
+    fun katanaDevicePriorityRanksKatanaAheadOfOtherRolandGear() {
+        val ordered = listOf(
+            "Roland UM-ONE" to 0x0582,
+            "BOSS GT-1" to 0x0582,
+            "BOSS KATANA" to 0x0582,
+            "Generic USB Keyboard" to 0x1234,
+        )
+            .filter { (name, vid) -> katanaDevicePriority(name, vid) < Int.MAX_VALUE }
+            .sortedBy { (name, vid) -> katanaDevicePriority(name, vid) }
+            .map { it.first }
+        assertEquals(listOf("BOSS KATANA", "BOSS GT-1", "Roland UM-ONE"), ordered)
+    }
 }

@@ -231,103 +231,118 @@ class KatanaMidiBridge(private val context: Context) {
                 mm.devices.toList()
             }
 
-        val info = devices.firstOrNull { isKatanaMidiDevice(it) } ?: return null
-        val label = deviceLabel(info)
-        val latch = CountDownLatch(1)
-        val opened = AtomicReference<MidiDevice?>(null)
-        mm.openDevice(info, { dev ->
-            opened.set(dev)
-            latch.countDown()
-        }, callbackHandler)
-
-        if (!latch.await(3, TimeUnit.SECONDS)) {
-            Log.w(TAG, "Timed out opening Android MIDI device: $label")
-            return null
-        }
-        val dev = opened.get() ?: return null
-        val inPort = dev.openInputPort(0)
-        val outPort = dev.openOutputPort(0)
-        if (inPort == null || outPort == null) {
-            try { inPort?.close() } catch (_: Exception) {}
-            try { outPort?.close() } catch (_: Exception) {}
-            try { dev.close() } catch (_: Exception) {}
-            Log.w(TAG, "Failed to open MIDI ports on $label")
-            return null
-        }
-
-        val reassembler = SysExReassembler { msg -> safeDeliverMidi(msg) }
-        outPort.connect(object : MidiReceiver() {
-            override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-                reassembler.feed(msg, offset, count)
+        val candidates = devices
+            .filter { it.inputPortCount > 0 && it.outputPortCount > 0 }
+            .mapNotNull { info ->
+                val prio = katanaDevicePriority(deviceLabel(info))
+                if (prio < Int.MAX_VALUE) prio to info else null
             }
-        })
+            .sortedBy { it.first }
+            .map { it.second }
 
-        midiDevice = dev
-        midiInputPort = inPort
-        midiOutputPort = outPort
-        Log.i(TAG, "Connected via Android MidiManager: $label")
-        return label
+        for (info in candidates) {
+            val label = deviceLabel(info)
+            val latch = CountDownLatch(1)
+            val opened = AtomicReference<MidiDevice?>(null)
+            mm.openDevice(info, { dev ->
+                opened.set(dev)
+                latch.countDown()
+            }, callbackHandler)
+
+            if (!latch.await(3, TimeUnit.SECONDS)) {
+                Log.w(TAG, "Timed out opening Android MIDI device: $label")
+                continue
+            }
+            val dev = opened.get() ?: continue
+            val inPort = dev.openInputPort(0)
+            val outPort = dev.openOutputPort(0)
+            if (inPort == null || outPort == null) {
+                try { inPort?.close() } catch (_: Exception) {}
+                try { outPort?.close() } catch (_: Exception) {}
+                try { dev.close() } catch (_: Exception) {}
+                Log.w(TAG, "Failed to open MIDI ports on $label")
+                continue
+            }
+
+            val reassembler = SysExReassembler { msg -> safeDeliverMidi(msg) }
+            outPort.connect(object : MidiReceiver() {
+                override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
+                    reassembler.feed(msg, offset, count)
+                }
+            })
+
+            midiDevice = dev
+            midiInputPort = inPort
+            midiOutputPort = outPort
+            Log.i(TAG, "Connected via Android MidiManager: $label")
+            return label
+        }
+        return null
     }
 
     private fun openViaUsbHost(): String? {
         val um = usbManager ?: return null
-        val device = um.deviceList.values.firstOrNull { isKatanaUsbDevice(it) } ?: return null
-        if (!um.hasPermission(device)) {
-            if (usbPermissionRequested.add(device.deviceId)) {
-                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                } else {
-                    PendingIntent.FLAG_UPDATE_CURRENT
-                }
-                val pi = PendingIntent.getBroadcast(
-                    context,
-                    0,
-                    Intent(ACTION_USB_PERMISSION).setPackage(context.packageName),
-                    flags,
-                )
-                um.requestPermission(device, pi)
-                Log.i(TAG, "Requested USB permission for ${device.productName ?: device.deviceName}")
+        val candidates = um.deviceList.values
+            .mapNotNull { dev ->
+                val prio = katanaDevicePriority(dev.productName, dev.vendorId)
+                if (prio < Int.MAX_VALUE) prio to dev else null
             }
-            return null
-        }
+            .sortedBy { it.first }
+            .map { it.second }
 
-        val (iface, epIn, epOut) = findBulkMidiEndpoints(device) ?: return null
-        val conn = um.openDevice(device) ?: return null
-        if (!conn.claimInterface(iface, true)) {
-            conn.close()
-            Log.w(TAG, "Failed to claim USB interface ${iface.id}")
-            return null
-        }
-
-        usbConnection = conn
-        usbInterface = iface
-        usbOutEndpoint = epOut
-        usbReading.set(true)
-
-        val decoder = UsbMidiCodec.Decoder { msg -> safeDeliverMidi(msg) }
-        val reader = Thread({
-            val buf = ByteArray(maxOf(epIn.maxPacketSize, 64))
-            while (usbReading.get()) {
-                val n = conn.bulkTransfer(epIn, buf, buf.size, 250)
-                if (n > 0) {
-                    decoder.feed(buf, n)
+        for (device in candidates) {
+            if (!um.hasPermission(device)) {
+                if (usbPermissionRequested.add(device.deviceId)) {
+                    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    } else {
+                        PendingIntent.FLAG_UPDATE_CURRENT
+                    }
+                    val pi = PendingIntent.getBroadcast(
+                        context,
+                        0,
+                        Intent(ACTION_USB_PERMISSION).setPackage(context.packageName),
+                        flags,
+                    )
+                    um.requestPermission(device, pi)
+                    Log.i(TAG, "Requested USB permission for ${device.productName ?: device.deviceName}")
                 }
+                return null
             }
-        }, "haze-usb-midi-rx").apply {
-            isDaemon = true
-            start()
+
+            val (iface, epIn, epOut) = findBulkMidiEndpoints(device) ?: continue
+            val conn = um.openDevice(device) ?: continue
+            if (!conn.claimInterface(iface, true)) {
+                conn.close()
+                Log.w(TAG, "Failed to claim USB interface ${iface.id}")
+                continue
+            }
+
+            usbConnection = conn
+            usbInterface = iface
+            usbOutEndpoint = epOut
+            usbReading.set(true)
+
+            val decoder = UsbMidiCodec.Decoder { msg -> safeDeliverMidi(msg) }
+            val reader = Thread({
+                val buf = ByteArray(maxOf(epIn.maxPacketSize, 64))
+                while (usbReading.get()) {
+                    val n = conn.bulkTransfer(epIn, buf, buf.size, 250)
+                    if (n > 0) {
+                        decoder.feed(buf, n)
+                    }
+                }
+            }, "haze-usb-midi-rx").apply {
+                isDaemon = true
+                start()
+            }
+            usbReaderThread = reader
+
+            val label = device.productName?.takeIf { it.isNotBlank() } ?: "KATANA USB"
+            Log.i(TAG, "Connected via Android UsbManager: $label")
+            return "$label (USB)"
         }
-        usbReaderThread = reader
-
-        val label = device.productName?.takeIf { it.isNotBlank() } ?: "KATANA USB"
-        Log.i(TAG, "Connected via Android UsbManager: $label")
-        return "$label (USB)"
-    }
-
-    private fun isKatanaMidiDevice(info: MidiDeviceInfo): Boolean {
-        if (info.inputPortCount == 0 || info.outputPortCount == 0) return false
-        val name = deviceLabel(info).uppercase()
-        return name.contains("KATANA") || name.contains("BOSS") || name.contains("ROLAND")
+        return null
     }
 
     private fun deviceLabel(info: MidiDeviceInfo): String {
@@ -340,12 +355,6 @@ class KatanaMidiBridge(private val context: Context) {
             .distinct()
             .joinToString(" ")
             .ifBlank { "Android MIDI #${info.id}" }
-    }
-
-    private fun isKatanaUsbDevice(device: UsbDevice): Boolean {
-        if (device.vendorId == ROLAND_VENDOR_ID) return true
-        val name = device.productName?.uppercase() ?: ""
-        return name.contains("KATANA")
     }
 
     private fun findBulkMidiEndpoints(
@@ -372,6 +381,20 @@ class KatanaMidiBridge(private val context: Context) {
             }
         }
         return fallback
+    }
+}
+
+/**
+ * Ranks MIDI/USB candidates so a Katana amp is always selected ahead of other BOSS/Roland gear.
+ * Returns `Int.MAX_VALUE` for unrelated devices.
+ */
+internal fun katanaDevicePriority(name: String?, vendorId: Int? = null): Int {
+    val upper = name?.uppercase() ?: ""
+    return when {
+        upper.contains("KATANA") -> 0
+        upper.contains("BOSS") -> 1
+        upper.contains("ROLAND") || vendorId == 0x0582 -> 2
+        else -> Int.MAX_VALUE
     }
 }
 
