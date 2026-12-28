@@ -227,14 +227,19 @@ pub fn authorize_url(client_id: &str, challenge: &str, state: &str, kind: Kind) 
 }
 
 pub fn open_browser(url: &str) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        return crate::android::open_browser(url);
+    }
     #[cfg(windows)]
     let r = std::process::Command::new("rundll32")
         .args(["url.dll,FileProtocolHandler", url])
         .spawn();
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    #[cfg(not(target_os = "android"))]
     r.is_ok()
 }
 

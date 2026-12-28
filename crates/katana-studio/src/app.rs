@@ -25,6 +25,7 @@ use katana_core::Model as AmpModel;
 use katana_core::{Library, SetlistKind};
 use katana_midi::{Cmd, Device, Event};
 use slint::platform::WindowEvent;
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::{
     winit::event::WindowEvent as NativeWindowEvent, EventResult, WinitWindowAccessor,
 };
@@ -724,7 +725,24 @@ fn local_stamp() -> String {
             t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute
         )
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    {
+        let mut secs: libc::time_t = 0;
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        unsafe {
+            libc::time(&mut secs);
+            libc::localtime_r(&secs, &mut tm);
+        }
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min
+        )
+    }
+    #[cfg(not(any(windows, target_os = "android")))]
     {
         let out = std::process::Command::new("date")
             .arg("+%Y-%m-%d %H:%M")
@@ -987,6 +1005,7 @@ impl App {
         ui.global::<T>().set_hints(a.hints);
         // Slint processes the native DPI event first. Reapply the user zoom on the
         // next event-loop turn after the backend has updated the native window.
+        #[cfg(not(target_os = "android"))]
         ui.window().on_winit_window_event(|_, event| {
             if let NativeWindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
                 if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {

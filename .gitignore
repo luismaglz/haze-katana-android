@@ -1,2 +1,6 @@
 target/
 .wrangler/
+android/.gradle/
+android/local.properties
+android/app/build/
+android/app/src/main/jniLibs/
