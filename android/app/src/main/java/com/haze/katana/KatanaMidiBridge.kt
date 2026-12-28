@@ -64,7 +64,7 @@ class KatanaMidiBridge(private val context: Context) {
     private var usbInterface: UsbInterface? = null
     private var usbOutEndpoint: UsbEndpoint? = null
     private var usbReaderThread: Thread? = null
-    private val usbReading = AtomicBoolean(false)
+    private var usbReading: AtomicBoolean? = null
     private val usbPermissionRequested = mutableSetOf<Int>()
 
     private val midiCallback = object : MidiManager.DeviceCallback() {
@@ -205,7 +205,8 @@ class KatanaMidiBridge(private val context: Context) {
         midiInputPort = null
         midiDevice = null
 
-        usbReading.set(false)
+        usbReading?.set(false)
+        usbReading = null
         usbReaderThread?.interrupt()
         usbReaderThread = null
         try {
@@ -318,15 +319,16 @@ class KatanaMidiBridge(private val context: Context) {
                 continue
             }
 
+            val reading = AtomicBoolean(true)
             usbConnection = conn
             usbInterface = iface
             usbOutEndpoint = epOut
-            usbReading.set(true)
+            usbReading = reading
 
             val decoder = UsbMidiCodec.Decoder { msg -> safeDeliverMidi(msg) }
             val reader = Thread({
                 val buf = ByteArray(maxOf(epIn.maxPacketSize, 64))
-                while (usbReading.get()) {
+                while (reading.get() && !Thread.currentThread().isInterrupted) {
                     val n = conn.bulkTransfer(epIn, buf, buf.size, 250)
                     if (n > 0) {
                         decoder.feed(buf, n)
