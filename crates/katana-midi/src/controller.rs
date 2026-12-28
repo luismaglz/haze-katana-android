@@ -1,14 +1,17 @@
 //! MIDI controllers (footswitches, pedals, pads) for PC mode: every input port except the amp's
 //! own, whose traffic belongs to the editor (the device actor).
 
+#[cfg(not(target_os = "android"))]
 use midir::{Ignore, MidiInput, MidiInputConnection};
 
 /// Open connections; dropping them closes the ports.
 pub struct Controllers {
     pub ports: Vec<String>,
+    #[cfg(not(target_os = "android"))]
     _open: Vec<MidiInputConnection<()>>,
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 fn wanted(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     // ALSA's loopback and our own ports would feed us our own messages
@@ -17,6 +20,7 @@ fn wanted(name: &str) -> bool {
 
 impl Controllers {
     /// `receive` runs on the MIDI thread, one complete message at a time.
+    #[cfg(not(target_os = "android"))]
     pub fn open(receive: impl Fn(&[u8]) + Clone + Send + 'static) -> Controllers {
         let client = || {
             let mut c = MidiInput::new("haze-control").ok()?;
@@ -42,6 +46,11 @@ impl Controllers {
             }
         }
         out
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn open(_receive: impl Fn(&[u8]) + Clone + Send + 'static) -> Controllers {
+        Controllers { ports: Vec::new() }
     }
 }
 

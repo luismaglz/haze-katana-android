@@ -4,6 +4,10 @@
 //! a callback. Incoming MIDI arrives on the same channel as commands, so the thread sleeps
 //! in `recv()` when idle — no polling, no timers.
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub use android::init_android_activity;
 mod controller;
 mod dump;
 pub use controller::Controllers;
@@ -12,6 +16,7 @@ pub use dump::sysex_dump;
 use katana_core::patch::Patch;
 use katana_core::sysex::{self, Identity};
 use katana_core::Model;
+#[cfg(not(target_os = "android"))]
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -116,19 +121,23 @@ pub trait Link: Send {
 }
 
 /// The real MIDI ports, through `midir`.
+#[cfg(not(target_os = "android"))]
 struct MidirLink;
 
+#[cfg(not(target_os = "android"))]
 struct MidirTransport {
     out: MidiOutputConnection,
     _inp: MidiInputConnection<()>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Transport for MidirTransport {
     fn send(&mut self, msg: &[u8]) -> Result<(), String> {
         self.out.send(msg).map_err(|e| e.to_string())
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl Link for MidirLink {
     fn open(&mut self, incoming: Incoming) -> Result<Option<Opened>, String> {
         let mut inp = MidiInput::new("katana-studio").map_err(|e| e.to_string())?;
@@ -167,7 +176,11 @@ impl Link for MidirLink {
 
 impl Device {
     pub fn spawn(emit: impl Fn(Event) + Send + 'static) -> Device {
-        let dev = Device::spawn_with(Box::new(MidirLink), emit);
+        #[cfg(not(target_os = "android"))]
+        let link: Box<dyn Link> = Box::new(MidirLink);
+        #[cfg(target_os = "android")]
+        let link: Box<dyn Link> = Box::new(android::AndroidLink);
+        let dev = Device::spawn_with(link, emit);
         watch_hotplug(dev.tx.clone());
         dev
     }
@@ -787,5 +800,17 @@ fn watch_hotplug(tx: Sender<Msg>) {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+#[cfg(target_os = "android")]
+fn watch_hotplug(tx: Sender<Msg>) {
+    android::register_hotplug(move || {
+        let _ = tx.send(Msg::Cmd(Cmd::Hotplug));
+    });
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    windows,
+    target_os = "macos",
+    target_os = "android"
+)))]
 fn watch_hotplug(_tx: Sender<Msg>) {}

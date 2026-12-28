@@ -6,8 +6,11 @@
 //! Never a DT1, so nothing on the amp changes (not even editor mode). Every reply is kept as raw
 //! hex, because on an unknown model the point is to see what comes back, not to parse it.
 
+#![cfg_attr(target_os = "android", allow(dead_code, unused_imports))]
+
 use katana_core::sysex;
 use katana_core::Model;
+#[cfg(not(target_os = "android"))]
 use midir::{Ignore, MidiInput, MidiOutput};
 use std::fmt::Write as _;
 use std::sync::mpsc::{channel, Receiver};
@@ -92,6 +95,12 @@ fn read_map(
 
 /// `port`: substring of the MIDI port name (default "KATANA"). `listen`: seconds of passive
 /// listening at the end, for knob turns on the amp. Returns the report text.
+#[cfg(target_os = "android")]
+pub fn sysex_dump(_port: Option<&str>, _listen: Duration) -> Result<String, String> {
+    Err("sysex-dump CLI is not supported on Android".into())
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn sysex_dump(port: Option<&str>, listen: Duration) -> Result<String, String> {
     let want = port.unwrap_or("KATANA").to_uppercase();
     let mut r = String::new();

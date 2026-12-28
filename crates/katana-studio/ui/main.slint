@@ -82,13 +82,13 @@ export component MainWindow inherits Window {
     icon: @image-url("art/icon.png");
     preferred-width: 1680px;
     preferred-height: 1000px;
-    min-width: 1280px;
+    min-width: 960px;
     // Snapshot the width outside layout evaluation: the wordmark affects the
     // preferred bar width. PC mode needs extra room for meters and DI controls.
     property <length> bar-width;
     init => { bar-width = self.width; }
     changed width => { bar-width = self.width; }
-    min-height: 780px;
+    min-height: 540px;
     background: T.chrome;
     default-font-family: "Adwaita Sans";
     default-font-size: 13px;
