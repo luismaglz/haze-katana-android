@@ -5,13 +5,15 @@ use jni::objects::{JObject, JValue};
 use jni::JavaVM;
 use katana_core::Library;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::RwLock;
 
-static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
+static ANDROID_APP: RwLock<Option<AndroidApp>> = RwLock::new(None);
 
 #[no_mangle]
 fn android_main(app: AndroidApp) {
-    let _ = ANDROID_APP.set(app.clone());
+    if let Ok(mut guard) = ANDROID_APP.write() {
+        *guard = Some(app.clone());
+    }
     katana_midi::init_android_activity(app.vm_as_ptr(), app.activity_as_ptr());
     slint::android::init(app.clone()).expect("init slint android");
 
@@ -31,7 +33,7 @@ fn android_main(app: AndroidApp) {
 }
 
 fn with_activity<T>(f: impl FnOnce(&mut jni::JNIEnv<'_>, &JObject<'_>) -> Option<T>) -> Option<T> {
-    let app = ANDROID_APP.get()?;
+    let app = ANDROID_APP.read().ok()?.clone()?;
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
