@@ -2933,6 +2933,14 @@ impl App {
         }
     }
 
+    fn restart_engine(&mut self) {
+        if self.hw {
+            self.start_practice_engine();
+        } else {
+            self.start_engine();
+        }
+    }
+
     fn stop_engine(&mut self) {
         self.audition_end();
         self.meter_timer.stop();
@@ -5891,7 +5899,7 @@ fn bind(ui: &MainWindow) {
                     a.set_di(false);
                 }
                 if a.engine.is_some() {
-                    a.start_engine();
+                    a.restart_engine();
                 }
                 // interfaces have two inputs and the other one often holds a microphone:
                 // ask which one is the guitar (the picker closes after this callback)
@@ -5938,7 +5946,7 @@ fn bind(ui: &MainWindow) {
                     a.audio_cfg.channel.is_none() && !katana,
                 );
                 if a.engine.is_some() {
-                    a.start_engine();
+                    a.restart_engine();
                 }
             }
             Some(Popup::AudioOut(list)) => {
@@ -5946,7 +5954,7 @@ fn bind(ui: &MainWindow) {
                 save_audio_cfg(a.lib.root(), &a.audio_cfg);
                 a.ui().set_audio_device(s(dev_label(a.audio_cfg.output.as_deref(), "System default")));
                 if a.engine.is_some() {
-                    a.start_engine();
+                    a.restart_engine();
                 }
             }
             None => {}
@@ -6063,7 +6071,7 @@ fn bind(ui: &MainWindow) {
             save_audio_cfg(a.lib.root(), &a.audio_cfg);
             a.ui().set_audio_buffer(b);
             if a.engine.is_some() {
-                a.start_engine();
+                a.restart_engine();
             }
         })
     });
@@ -6073,7 +6081,7 @@ fn bind(ui: &MainWindow) {
             save_audio_cfg(a.lib.root(), &a.audio_cfg);
             a.ui().set_audio_rate(r);
             if a.engine.is_some() {
-                a.start_engine();
+                a.restart_engine();
             }
         })
     });
@@ -6887,7 +6895,7 @@ pub fn start_telemetry() {
 pub(crate) fn on_audio_permission_granted() {
     let _ = slint::invoke_from_event_loop(|| {
         with_app(|a| {
-            if a.audio_cfg.input.is_some() {
+            if !a.hw && a.audio_cfg.input.is_some() {
                 a.start_engine();
             }
         });
