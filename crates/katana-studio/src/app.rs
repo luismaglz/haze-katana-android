@@ -1881,7 +1881,7 @@ impl App {
         } else {
             self.dsp.set(haze_dsp::P::DrumOn, 0.0);
             self.ui().set_drum_on(false);
-            if self.hw {
+            if self.hw && self.engine.is_some() {
                 self.stop_engine();
             }
         }
