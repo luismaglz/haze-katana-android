@@ -5950,7 +5950,11 @@ fn bind(ui: &MainWindow) {
                 }
             }
             Some(Popup::AudioOut(list)) => {
-                a.audio_cfg.output = if v == 0 { None } else { list.get(v as usize - 1).map(|d| d.id.clone()) };
+                a.audio_cfg.output = if v == 0 {
+                    Some("default".into())
+                } else {
+                    list.get(v as usize - 1).map(|d| d.id.clone())
+                };
                 save_audio_cfg(a.lib.root(), &a.audio_cfg);
                 a.ui().set_audio_device(s(dev_label(a.audio_cfg.output.as_deref(), "System default")));
                 if a.engine.is_some() {
