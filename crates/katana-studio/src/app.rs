@@ -5148,13 +5148,18 @@ impl App {
                 .map(|n| n.to_string_lossy().into_owned())
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| "capture".into());
+            let orig_ext = p
+                .extension()
+                .map(|e| e.to_string_lossy().into_owned())
+                .filter(|e| !e.is_empty())
+                .unwrap_or_else(|| "nam".into());
             let res = std::fs::create_dir_all(&dst_dir)
                 .and_then(|_| std::fs::read(&p))
                 .and_then(|bytes| {
-                    let mut dst = dst_dir.join(format!("{stem}.nam"));
+                    let mut dst = dst_dir.join(format!("{stem}.{orig_ext}"));
                     let mut n = 2usize;
                     while dst.exists() && std::fs::read(&dst).ok().as_deref() != Some(&bytes[..]) {
-                        dst = dst_dir.join(format!("{stem} ({n}).nam"));
+                        dst = dst_dir.join(format!("{stem} ({n}).{orig_ext}"));
                         n += 1;
                     }
                     if !dst.exists() {
@@ -5167,7 +5172,7 @@ impl App {
                     let shown = dst
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| format!("{stem}.nam"));
+                        .unwrap_or_else(|| format!("{stem}.{orig_ext}"));
                     self.toast(format!("Imported NAM capture: {shown}"), false);
                 }
                 Err(e) => self.toast(format!("NAM import failed: {e}"), true),
