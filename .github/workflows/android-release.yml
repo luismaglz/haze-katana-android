@@ -60,11 +60,21 @@ jobs:
         env:
           PROFILE: release
           ABIS: arm64-v8a
+          ANDROID_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/haze-release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$ANDROID_KEYSTORE_PATH"
+            chmod 600 "$ANDROID_KEYSTORE_PATH"
+            trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          fi
           ./scripts/build-android.sh
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk dist/haze-android-arm64-v8a.apk
