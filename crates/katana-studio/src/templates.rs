@@ -342,6 +342,176 @@ pub const TEMPLATES: &[Template] = &[
             r.gate(12);
         },
     },
+    Template {
+        name: "Master Thrash",
+        style: "Hi-Gain",
+        blurb: "80s thrash rhythm (Metallica): tight brown gain, scooped mids, T-Scream boost and gate.",
+        hue: 0xD92B3A,
+        pc: None,
+        build: |r| {
+            r.amp(BROWN, true, [80, 52, 30, 70, 64, 50]);
+            r.booster("T-SCREAM", 5, 18, 78);
+            // 80 Hz low cut, -4 dB mid scoop around 630 Hz, +2 dB bite at 2.5 kHz, 6.3 kHz high cut
+            r.peq(7, (15, 1, -4), (21, 1, 2), 10);
+            let rb = r.panel.routing_block.expect("starter rigs are MkII");
+            r.raw(rb, 2, 1);
+            r.gate(48);
+            r.reverb("ROOM", 16, 12);
+        },
+    },
+    Template {
+        name: "Comfortably Numb",
+        style: "Lead",
+        blurb: "Gilmour arena solo: Muff fuzz and compression into clean, chorus, 440 ms echo and hall.",
+        hue: 0x5B7CFA,
+        pc: None,
+        build: |r| {
+            r.chain(2);
+            r.amp(CLEAN, true, [38, 52, 62, 56, 52, 52]);
+            r.booster("MUFF FUZZ", 65, 8, 60);
+            r.on(Node::Fx, "COMP");
+            r.on(Node::Mod, "CHORUS");
+            r.delay("DIGITAL", 440, 32, 34);
+            r.prm("Delay(1)", "PRM_DLY_COMMON_HICUT", 9);
+            r.reverb("HALL", 42, 36);
+            r.gate(18);
+        },
+    },
+    Template {
+        name: "Texas Flood",
+        style: "Crunch",
+        blurb: "SRV / Texas blues: clean variation pushed hard by a T-Scream into spring reverb.",
+        hue: 0xE68A2E,
+        pc: None,
+        build: |r| {
+            r.amp(CLEAN, true, [46, 54, 66, 58, 52, 54]);
+            r.booster("T-SCREAM", 35, 15, 75);
+            r.reverb("SPRING", 30, 32);
+        },
+    },
+    Template {
+        name: "Brown Sound",
+        style: "Lead",
+        blurb: "Van Halen Plexi roar: brown amp with pre-amp Phaser 90E, tape echo and plate reverb.",
+        hue: 0xE84828,
+        pc: None,
+        build: |r| {
+            r.chain(1);
+            r.amp(BROWN, false, [74, 56, 58, 64, 62, 50]);
+            r.on(Node::Mod, "PHASER 90E");
+            r.delay("TAPE ECHO", 310, 20, 26);
+            r.reverb("PLATE", 34, 30);
+            r.gate(30);
+        },
+    },
+    Template {
+        name: "90s Grunge",
+        style: "Hi-Gain",
+        blurb: "Seattle grunge (Nirvana): crunch pushed by DS-1 distortion, chorus shimmer and dry room.",
+        hue: 0x7A9E3B,
+        pc: None,
+        build: |r| {
+            r.amp(CRUNCH, false, [52, 54, 56, 62, 55, 50]);
+            r.booster("DISTORTION", 62, 5, 60);
+            r.on(Node::Mod, "CHORUS");
+            r.reverb("ROOM", 20, 18);
+            r.gate(28);
+        },
+    },
+    Template {
+        name: "Back in Black",
+        style: "Crunch",
+        blurb: "Dry British rock crunch (AC/DC): mid-forward punch, light natural OD and barely-there room.",
+        hue: 0xB8943E,
+        pc: None,
+        build: |r| {
+            r.amp(CRUNCH, false, [46, 45, 64, 58, 56, 54]);
+            r.booster("NATURAL OD", 22, 6, 62);
+            r.reverb("ROOM", 14, 12);
+        },
+    },
+    Template {
+        name: "Under the Bridge",
+        style: "Clean",
+        blurb: "Glassy Strat clean (RHCP): pre-amp compression, light chorus and warm spring reverb.",
+        hue: 0x2AB7CA,
+        pc: None,
+        build: |r| {
+            r.chain(2);
+            r.amp(CLEAN, false, [32, 48, 58, 64, 58, 56]);
+            r.on(Node::Fx, "COMP");
+            r.on(Node::Mod, "CHORUS");
+            r.reverb("SPRING", 32, 30);
+        },
+    },
+    Template {
+        name: "Voodoo Child",
+        style: "Crunch",
+        blurb: "Psychedelic Hendrix fuzz: '60s fuzz and Uni-Vibe swirl into a cranked crunch and spring.",
+        hue: 0x9B59B6,
+        pc: None,
+        build: |r| {
+            r.chain(1);
+            r.amp(CRUNCH, false, [48, 56, 60, 58, 52, 52]);
+            r.booster("'60S FUZZ", 65, 0, 58);
+            r.on(Node::Mod, "UNI-V");
+            r.reverb("SPRING", 34, 32);
+        },
+    },
+    Template {
+        name: "Dookie Punk",
+        style: "Crunch",
+        blurb: "90s pop-punk crunch (Green Day): hot modded-Marshall mids, Guv'nor drive and tight room.",
+        hue: 0x39B54A,
+        pc: None,
+        build: |r| {
+            r.amp(CRUNCH, true, [68, 50, 66, 62, 58, 50]);
+            r.booster("GUV DS", 32, 10, 62);
+            r.reverb("ROOM", 16, 14);
+            r.gate(25);
+        },
+    },
+    Template {
+        name: "Warm Jazz",
+        style: "Clean",
+        blurb: "Smoky hollowbody clean: rolled-off highs, warm mids, gentle compression and plate reverb.",
+        hue: 0xC28B59,
+        pc: None,
+        build: |r| {
+            r.chain(2);
+            r.amp(CLEAN, false, [24, 54, 64, 36, 35, 58]);
+            r.on(Node::Fx, "COMP");
+            r.reverb("PLATE", 26, 26);
+        },
+    },
+    Template {
+        name: "Shoegaze Wash",
+        style: "Ambient",
+        blurb: "Dream-pop wall of sound: light Centa grit, lush chorus, modulated echoes and huge hall.",
+        hue: 0xE06CA8,
+        pc: None,
+        build: |r| {
+            r.amp(CLEAN, true, [36, 48, 52, 58, 54, 52]);
+            r.booster("CENTA OD", 28, 4, 58);
+            r.on(Node::Mod, "CHORUS");
+            r.delay("MODULATE", 560, 52, 46);
+            r.reverb("HALL", 75, 52);
+        },
+    },
+    Template {
+        name: "Edge Shimmer",
+        style: "Clean",
+        blurb: "U2 chiming clean: light blues breakup into dotted-eighth digital repeats, chorus and plate.",
+        hue: 0x3B9AE1,
+        pc: None,
+        build: |r| {
+            r.amp(CLEAN, true, [38, 46, 56, 66, 62, 54]);
+            r.booster("BLUES DRIVE", 24, 8, 60);
+            r.on(Node::Mod, "CHORUS");
+            r.delay("DIGITAL", 360, 42, 44);
+            r.reverb("PLATE", 34, 32);
+        },
+    },
     // ---- rigs for the PC engine: they use what the amp has no place for
     Template {
         name: "Twin Horizons",
