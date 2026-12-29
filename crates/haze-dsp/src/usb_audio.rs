@@ -44,6 +44,7 @@ pub fn parse_audio_format(
     alt_setting: u8,
     ep_addr: u8,
     max_packet_size: usize,
+    is_high_speed: Option<bool>,
 ) -> AudioFormat {
     let mut in_target_alt = false;
     let mut parsed_rate: Option<u32> = None;
@@ -141,8 +142,13 @@ pub fn parse_audio_format(
     });
 
     let frame_bytes = channels * subframe_bytes;
-    let packets_per_sec =
-        infer_packets_per_sec(sample_rate, frame_bytes, max_packet_size, parsed_interval);
+    let packets_per_sec = infer_packets_per_sec(
+        sample_rate,
+        frame_bytes,
+        max_packet_size,
+        parsed_interval,
+        is_high_speed,
+    );
 
     AudioFormat {
         sample_rate,
@@ -158,7 +164,17 @@ fn infer_packets_per_sec(
     frame_bytes: usize,
     max_packet_size: usize,
     b_interval: Option<u8>,
+    is_high_speed: Option<bool>,
 ) -> u32 {
+    let iv = b_interval.unwrap_or(1).clamp(1, 4);
+    match is_high_speed {
+        // High/Super-Speed USB: microframe = 125 µs (8000 / 2^(bInterval - 1) pkts/sec)
+        Some(true) => return 8000u32 >> (iv - 1),
+        // Full-Speed USB: frame = 1 ms (1000 / 2^(bInterval - 1) pkts/sec)
+        Some(false) => return 1000u32 >> (iv - 1),
+        None => {}
+    }
+
     let fits = |pps: u32| -> bool {
         let max_frames = sample_rate.div_ceil(pps) as usize;
         max_frames * frame_bytes <= max_packet_size
@@ -284,6 +300,9 @@ mod android_impl {
     const USBDEVFS_SUBMITURB: libc::c_int = 0x802c_550a_u32 as libc::c_int;
 
     const USBDEVFS_DISCARDURB: libc::c_int = 0x0000_550b;
+    const USBDEVFS_GET_SPEED: libc::c_int = 0x0000_551f;
+    const USB_SPEED_FULL: libc::c_int = 2;
+    const USB_SPEED_HIGH: libc::c_int = 3;
 
     #[cfg(target_pointer_width = "64")]
     const USBDEVFS_REAPURBNDELAY: libc::c_int = 0x4008_550d_u32 as libc::c_int;
@@ -456,12 +475,21 @@ mod android_impl {
     pub(crate) fn open_stream_and_format() -> Result<(OpenedUsb, AudioFormat, String), String> {
         let label = detect_device_label().unwrap_or_else(|| "KATANA (USB Audio)".to_string());
         let usb = open_usb_audio()?;
+        let speed = unsafe { libc::ioctl(usb.fd, USBDEVFS_GET_SPEED) };
+        let is_high_speed = if speed >= USB_SPEED_HIGH {
+            Some(true)
+        } else if speed == USB_SPEED_FULL {
+            Some(false)
+        } else {
+            None
+        };
         let fmt = parse_audio_format(
             &usb.raw_descriptors,
             usb.iface_id,
             usb.alt_setting,
             usb.ep_out,
             usb.max_packet_size,
+            is_high_speed,
         );
         Ok((usb, fmt, label))
     }
@@ -756,11 +784,24 @@ mod tests {
             7, 0x05, 0x01, 0x05, 0x00, 0x03,
             0x01, // EP 0x01 OUT ISOC, maxPkt=768, bInterval=1
         ];
-        let fmt = parse_audio_format(raw, 1, 1, 0x01, 768);
+        let fmt = parse_audio_format(raw, 1, 1, 0x01, 768, Some(false));
         assert_eq!(fmt.sample_rate, 44_100);
         assert_eq!(fmt.channels, 4);
         assert_eq!(fmt.subframe_bytes, 4);
         assert_eq!(fmt.packets_per_sec, 1000);
+    }
+
+    #[test]
+    fn high_speed_binterval_1_uses_microframe_pacing_even_with_large_max_packet() {
+        // High-Speed endpoint with bInterval=1 and large maxPkt=1024 still runs at 8000 pkts/s
+        let raw: &[u8] = &[
+            9, 0x04, 1, 1, 1, 0xFF, 0x02, 0x00, 0, // Interface 1, alt 1
+            11, 0x24, 0x02, 0x01, 4, 4, 24, 1, 0x44, 0xAC, 0x00, // FORMAT_TYPE_I
+            7, 0x05, 0x01, 0x05, 0x00, 0x04,
+            0x01, // EP 0x01 OUT ISOC, maxPkt=1024, bInterval=1
+        ];
+        let fmt = parse_audio_format(raw, 1, 1, 0x01, 1024, Some(true));
+        assert_eq!(fmt.packets_per_sec, 8000);
     }
 
     #[test]
@@ -769,7 +810,7 @@ mod tests {
         let raw: &[u8] = &[
             9, 0x04, 1, 1, 1, 0xFF, 0x02, 0x00, 0, 7, 0x05, 0x01, 0x05, 96, 0, 1,
         ];
-        let fmt = parse_audio_format(raw, 1, 1, 0x01, 96);
+        let fmt = parse_audio_format(raw, 1, 1, 0x01, 96, None);
         assert_eq!(fmt.sample_rate, 44_100);
         assert_eq!(fmt.channels, 4);
         assert_eq!(fmt.subframe_bytes, 4);
