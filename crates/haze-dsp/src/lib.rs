@@ -32,6 +32,7 @@ pub mod stock;
 pub mod tonematch;
 pub mod tonestack;
 pub mod tuner;
+pub mod usb_audio;
 
 pub use board::{Fork, Fx, Host, PathMix, Route, Seg, Split, Twin, Unit, SPLITS, TWINS};
 pub use chain::{render_offline, write_wav, Chain, Cmd};

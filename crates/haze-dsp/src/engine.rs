@@ -180,6 +180,15 @@ pub fn list_devices(input: bool) -> Vec<DeviceInfo> {
             mic: false,
             busy: false,
         });
+        #[cfg(target_os = "android")]
+        if let Some(label) = crate::usb_audio::detect_device_label() {
+            out.push(DeviceInfo {
+                id: crate::usb_audio::KATANA_USB_OUTPUT_ID.into(),
+                label,
+                mic: false,
+                busy: false,
+            });
+        }
     }
     for d in devs {
         out.push(DeviceInfo {
@@ -229,9 +238,16 @@ pub struct Info {
     pub latency_ms: f32,
 }
 
+#[allow(dead_code)]
+enum OutStream {
+    Cpal(cpal::Stream),
+    #[cfg(target_os = "android")]
+    Usb(crate::usb_audio::UsbAudioStream),
+}
+
 pub struct Engine {
     _in: Option<cpal::Stream>,
-    _out: cpal::Stream,
+    _out: OutStream,
     quit: Arc<Quit>,
     cmds: rtrb::Producer<Cmd>,
     trash: rtrb::Consumer<Trash>,
@@ -243,6 +259,11 @@ pub struct Engine {
 
 impl Engine {
     pub fn start(params: Arc<Params>, cfg: &Config) -> Result<Engine, String> {
+        #[cfg(target_os = "android")]
+        if cfg.output.as_deref() == Some(crate::usb_audio::KATANA_USB_OUTPUT_ID) {
+            return Self::start_katana_usb(params, cfg);
+        }
+
         let host = cpal::default_host();
         let out_dev = match cfg.output.as_deref() {
             Some(n) => find_device(&host, n, false).ok_or(format!("output {n} not found"))?,
@@ -387,7 +408,7 @@ impl Engine {
             + crate::blocks::limiter_latency(rate as f32) as f32;
         Ok(Engine {
             _in: in_stream,
-            _out: out,
+            _out: OutStream::Cpal(out),
             quit,
             cmds: h.cmds,
             trash: h.trash,
@@ -400,6 +421,113 @@ impl Engine {
                 output: out_name,
                 rate,
                 buffer,
+                latency_ms: lat_samples / rate as f32 * 1000.0,
+            },
+        })
+    }
+
+    #[cfg(target_os = "android")]
+    fn start_katana_usb(params: Arc<Params>, cfg: &Config) -> Result<Engine, String> {
+        let (usb, fmt, label) = crate::usb_audio::open_stream_and_format()?;
+        let rate = fmt.sample_rate;
+        let buffer = cfg.buffer;
+
+        let meters = Arc::new(Meters::default());
+        let (tuner_tx, tuner_rx) = rtrb::RingBuffer::new(rate as usize / 2);
+        let (chain, h) = Chain::new(rate as f32, params, meters.clone(), Some(tuner_tx));
+
+        let host = cpal::default_host();
+        let stream_cfg = |ch: u16| cpal::StreamConfig {
+            channels: ch,
+            sample_rate: cpal::SampleRate(rate),
+            buffer_size: cpal::BufferSize::Fixed(buffer),
+        };
+        let mut in_name = None;
+        let mut in_period = 0u32;
+        let mut ring_rx = rtrb::RingBuffer::<f32>::new(1).1;
+        let in_stream = if let Some(want) = cfg.input.as_deref() {
+            let dev = find_device(&host, want, true).ok_or(format!("input {want} not found"))?;
+            let sup = dev.default_input_config().map_err(|e| e.to_string())?;
+            let fixed = cfg.channel.or_else(|| {
+                katana_dry_channel(want, sup.channels()).or_else(|| {
+                    dev.name()
+                        .ok()
+                        .and_then(|n| katana_dry_channel(&n, sup.channels()))
+                })
+            });
+            let mut last_err = String::new();
+            let mut got = None;
+            let first = (buffer * 4).clamp(512, 2048);
+            for size in std::iter::once(first).chain(
+                [256, 512, 1024, 2048, 4096]
+                    .into_iter()
+                    .filter(|s| *s > first),
+            ) {
+                let cap = (size as usize * 8).max(8192);
+                let (tx, rx) = rtrb::RingBuffer::<f32>::new(cap);
+                let sc = cpal::StreamConfig {
+                    buffer_size: cpal::BufferSize::Fixed(size),
+                    ..stream_cfg(sup.channels())
+                };
+                let m = meters.clone();
+                let s = match sup.sample_format() {
+                    cpal::SampleFormat::F32 => build_in::<f32>(&dev, &sc, tx, m, fixed),
+                    cpal::SampleFormat::I16 => build_in::<i16>(&dev, &sc, tx, m, fixed),
+                    cpal::SampleFormat::I32 => build_in::<i32>(&dev, &sc, tx, m, fixed),
+                    f => return Err(format!("unsupported input format {f:?}")),
+                };
+                match s.and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string())) {
+                    Ok(s) => {
+                        got = Some(s);
+                        ring_rx = rx;
+                        in_period = size / 4;
+                        break;
+                    }
+                    Err(e) => last_err = e,
+                }
+            }
+            in_name = Some(want.to_string());
+            Some(got.ok_or(last_err)?)
+        } else {
+            None
+        };
+
+        let target = (in_period as usize * 2).max(128);
+        let jb = Jitter::new(ring_rx, target, in_stream.is_some(), rate as f32);
+        let quit = Arc::new(Quit::default());
+        let (usb_stream, usb_info) = crate::usb_audio::start_stream_with_opened(
+            usb,
+            fmt,
+            label,
+            chain,
+            jb,
+            meters.clone(),
+            quit.clone(),
+        )?;
+
+        let lat_samples = usb_info.buffer_frames as f32
+            + if in_stream.is_some() {
+                (in_period as usize + target) as f32
+            } else {
+                0.0
+            }
+            + crate::conv::B as f32
+            + crate::blocks::limiter_latency(rate as f32) as f32;
+        Ok(Engine {
+            _in: in_stream,
+            _out: OutStream::Usb(usb_stream),
+            quit,
+            cmds: h.cmds,
+            trash: h.trash,
+            loop_export: None,
+            tuner: tuner_rx,
+            meters,
+            info: Info {
+                host: "USB Audio".to_string(),
+                input: in_name,
+                output: usb_info.output_name,
+                rate: usb_info.rate,
+                buffer: usb_info.buffer_frames,
                 latency_ms: lat_samples / rate as f32 * 1000.0,
             },
         })

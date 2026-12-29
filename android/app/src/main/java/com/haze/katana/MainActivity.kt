@@ -27,10 +27,12 @@ class MainActivity : NativeActivity() {
     }
 
     private lateinit var midiBridge: KatanaMidiBridge
+    private lateinit var usbAudioBridge: KatanaUsbAudioBridge
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Initialize before super.onCreate() so libhaze.so's android_main can call JNI immediately.
         midiBridge = KatanaMidiBridge(this)
+        usbAudioBridge = KatanaUsbAudioBridge(this)
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersiveMode()
@@ -44,6 +46,7 @@ class MainActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        usbAudioBridge.destroy()
         midiBridge.destroy()
         super.onDestroy()
     }
@@ -74,6 +77,15 @@ class MainActivity : NativeActivity() {
     fun sendKatanaMidi(data: ByteArray): String? = midiBridge.send(data)
 
     fun closeKatanaMidi() = midiBridge.close()
+
+    // Called from Rust (crates/haze-dsp/src/usb_audio.rs) via JNI
+    fun detectKatanaUsbAudio(): String? = usbAudioBridge.detectDeviceLabel()
+
+    fun openKatanaUsbAudio(): IntArray? = usbAudioBridge.open()
+
+    fun getKatanaUsbRawDescriptors(): ByteArray? = usbAudioBridge.getRawDescriptors()
+
+    fun closeKatanaUsbAudio() = usbAudioBridge.close()
 
     // Called from Rust (crates/katana-studio/src/android.rs) via JNI
     fun ensureRecordAudioPermission(): Boolean {

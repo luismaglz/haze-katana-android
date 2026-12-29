@@ -15,6 +15,7 @@ fn android_main(app: AndroidApp) {
         *guard = Some(app.clone());
     }
     katana_midi::init_android_activity(app.vm_as_ptr(), app.activity_as_ptr());
+    haze_dsp::usb_audio::init_android_activity(app.vm_as_ptr(), app.activity_as_ptr());
     slint::android::init(app.clone()).expect("init slint android");
 
     let base = app

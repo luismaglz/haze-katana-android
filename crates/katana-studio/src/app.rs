@@ -516,6 +516,9 @@ fn dev_label(name: Option<&str>, none: &str) -> String {
     match name {
         None => none.to_string(),
         Some("default") => "System default".to_string(),
+        Some(n) if n == haze_dsp::usb_audio::KATANA_USB_OUTPUT_ID => {
+            "KATANA (USB Audio)".to_string()
+        }
         Some(n) => {
             let c = n.split_once("CARD=").map_or(n, |x| x.1);
             c.split(',').next().unwrap_or(c).to_string()
@@ -1851,8 +1854,28 @@ impl App {
         if on && self.pr.pattern != 0 {
             self.practice(|c| c.pattern = 0);
         }
-        self.dsp.set(haze_dsp::P::DrumOn, on as i32 as f32);
-        self.ui().set_drum_on(on);
+        self.set_drum_on(on);
+    }
+
+    fn set_drum_on(&mut self, on: bool) {
+        if on {
+            if self.engine.is_none() && std::env::var_os("KATANA_NO_DEVICE").is_none() {
+                self.start_practice_engine();
+            }
+            if self.engine.is_none() {
+                self.dsp.set(haze_dsp::P::DrumOn, 0.0);
+                self.ui().set_drum_on(false);
+                return;
+            }
+            self.dsp.set(haze_dsp::P::DrumOn, 1.0);
+            self.ui().set_drum_on(true);
+        } else {
+            self.dsp.set(haze_dsp::P::DrumOn, 0.0);
+            self.ui().set_drum_on(false);
+            if self.hw {
+                self.stop_engine();
+            }
+        }
     }
 
     /// Meters of the mixer on the stage.
@@ -2750,6 +2773,8 @@ impl App {
         ui.global::<T>().set_hw(hw);
         ui.set_hw_mode(hw);
         if hw {
+            self.dsp.set(haze_dsp::P::DrumOn, 0.0);
+            ui.set_drum_on(false);
             self.stop_engine();
         } else if std::env::var_os("KATANA_NO_DEVICE").is_none() {
             self.start_engine();
@@ -2864,6 +2889,47 @@ impl App {
                     });
             }
             Err(e) => self.toast(format!("Audio engine: {e}"), true),
+        }
+    }
+
+    /// Output-only audio engine for drums and metronome while staying in AMP mode
+    /// (live MIDI editing continues on the Katana; prefers Katana USB audio on Android).
+    fn start_practice_engine(&mut self) {
+        self.stop_engine();
+        self.sync_dsp();
+        self.dsp.set(haze_dsp::P::Source, 0.0);
+        let mut cfg = self.audio_cfg.clone();
+        cfg.input = None;
+        #[cfg(target_os = "android")]
+        let auto_usb = cfg.output.is_none() && haze_dsp::usb_audio::detect_device_label().is_some();
+        #[cfg(not(target_os = "android"))]
+        let auto_usb = false;
+        if auto_usb {
+            cfg.output = Some(haze_dsp::usb_audio::KATANA_USB_OUTPUT_ID.into());
+        }
+        let mut res = haze_dsp::Engine::start(self.dsp.clone(), &cfg);
+        if let Err(err) = &res {
+            if auto_usb {
+                self.toast(format!("{err} — using tablet audio"), true);
+                cfg.output = None;
+                res = haze_dsp::Engine::start(self.dsp.clone(), &cfg);
+            }
+        }
+        match res {
+            Ok(e) => {
+                let ui = self.ui();
+                ui.set_audio_host(s(&e.info.host));
+                ui.set_audio_device(s(dev_label(cfg.output.as_deref(), "System default")));
+                ui.set_audio_input(s("Off (AMP practice)"));
+                ui.set_audio_latency(e.info.latency_ms);
+                ui.set_audio_running(true);
+                self.engine = Some(e);
+                self.meter_timer
+                    .start(TimerMode::Repeated, Duration::from_millis(33), || {
+                        with_app(|a| a.meter_frame())
+                    });
+            }
+            Err(e) => self.toast(format!("Practice audio: {e}"), true),
         }
     }
 
@@ -6032,12 +6098,7 @@ fn bind(ui: &MainWindow) {
     ui.on_click_toggled(|| with_app(|a| a.toggle_click()));
     ui.on_gain_set(|what, v| with_app(|a| a.set_gain((what == "out") as usize, v)));
     ui.on_gain_done(|| with_app(|a| a.save_ui()));
-    ui.on_drum_toggled(|on| {
-        with_app(|a| {
-            a.dsp.set(haze_dsp::P::DrumOn, on as i32 as f32);
-            a.ui().set_drum_on(on);
-        })
-    });
+    ui.on_drum_toggled(|on| with_app(|a| a.set_drum_on(on)));
     ui.on_drum_pattern_picked(|i| {
         with_app(|a| a.practice(|c| c.pattern = i.clamp(0, haze_dsp::practice::USER as i32 - 1)))
     });

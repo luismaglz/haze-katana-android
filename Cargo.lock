@@ -1706,6 +1706,7 @@ version = "0.7.0"
 dependencies = [
  "cpal",
  "hound",
+ "jni 0.21.1",
  "libc",
  "realfft",
  "rtrb",
