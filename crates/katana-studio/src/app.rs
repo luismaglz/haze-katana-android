@@ -5957,7 +5957,7 @@ fn bind(ui: &MainWindow) {
                 };
                 save_audio_cfg(a.lib.root(), &a.audio_cfg);
                 a.ui().set_audio_device(s(dev_label(a.audio_cfg.output.as_deref(), "System default")));
-                if a.engine.is_some() {
+                if a.engine.is_some() || (!a.hw && std::env::var_os("KATANA_NO_DEVICE").is_none()) {
                     a.restart_engine();
                 }
             }
