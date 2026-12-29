@@ -66,8 +66,8 @@ export component SlotPicker inherits Modal {
     }
     for sl[i] in slots: Rectangle {
         visible: i > 0;
-        x: 24px + mod(i - 1, 4) * 132px;
-        y: 72px + floor((i - 1) / 4) * 66px;
+        x: 24px + mod(i - 1, slots.length <= 5 ? 2 : 4) * 132px;
+        y: 72px + floor((i - 1) / (slots.length <= 5 ? 2 : 4)) * 66px;
         width: 124px;
         height: 56px;
         border-radius: T.r;
@@ -132,6 +132,9 @@ export component ImportDialog inherits Modal {
     in property <string> title: "Import presets";
     /// offer the BOSS Tone Studio shortcut (presets only)
     in property <bool> windows: true;
+    in property <string> primary-label: T.is-android
+        ? "Browse files (.tsl, .haze, .wav, .nam)"
+        : "Import from BOSS Tone Studio (Windows)";
     callback import-windows();
     callback import-path(string);
     card-w: 620px;
@@ -151,12 +154,16 @@ export component ImportDialog inherits Modal {
             wrap: word-wrap;
             color: T.text-2;
         }
-        if root.windows: Btn {
+        if root.windows || T.is-android: Btn {
             primary: true;
-            text: "Import from BOSS Tone Studio (Windows)";
+            text: root.primary-label;
             clicked => { root.import-windows(); }
         }
-        if root.windows: Label { text: "or a .haze / .tsl file, or a folder of them"; }
+        if root.windows || T.is-android: Label {
+            text: T.is-android
+                ? "or enter a local file path"
+                : "or a .haze / .tsl file, or a folder of them";
+        }
         HorizontalLayout {
             spacing: 8px;
             Rectangle {

@@ -1,10 +1,10 @@
 //! Android entry point (`android_main`) and JVM helpers for `com.haze.katana.MainActivity`.
 
 use android_activity::AndroidApp;
-use jni::objects::{JObject, JValue};
+use jni::objects::{JObject, JString, JValue};
 use jni::JavaVM;
 use katana_core::Library;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 static ANDROID_APP: RwLock<Option<AndroidApp>> = RwLock::new(None);
@@ -58,6 +58,63 @@ pub extern "system" fn Java_com_haze_katana_MainActivity_nativeOnAudioPermission
     _class: jni::objects::JClass<'_>,
 ) {
     crate::app::on_audio_permission_granted();
+}
+
+pub fn pick_file(kind: &str) -> bool {
+    with_activity(|env, activity| {
+        let jkind = env.new_string(kind).ok()?;
+        env.call_method(
+            activity,
+            "pickFileForImport",
+            "(Ljava/lang/String;)Z",
+            &[JValue::Object(&jkind.into())],
+        )
+        .ok()?
+        .z()
+        .ok()
+    })
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_haze_katana_MainActivity_nativeOnFilePicked(
+    mut env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    jkind: JString<'_>,
+    jpath: JString<'_>,
+) {
+    let Ok(kind) = env
+        .get_string(&jkind)
+        .map(|s| s.to_string_lossy().into_owned())
+    else {
+        return;
+    };
+    let Ok(path) = env
+        .get_string(&jpath)
+        .map(|s| s.to_string_lossy().into_owned())
+    else {
+        return;
+    };
+    crate::app::on_android_file_picked(kind, path);
+}
+
+pub fn share_file(path: &Path) -> bool {
+    let Some(path_str) = path.to_str() else {
+        return false;
+    };
+    with_activity(|env, activity| {
+        let jpath = env.new_string(path_str).ok()?;
+        env.call_method(
+            activity,
+            "shareFile",
+            "(Ljava/lang/String;)Z",
+            &[JValue::Object(&jpath.into())],
+        )
+        .ok()?
+        .z()
+        .ok()
+    })
+    .unwrap_or(false)
 }
 
 pub fn open_browser(url: &str) -> bool {

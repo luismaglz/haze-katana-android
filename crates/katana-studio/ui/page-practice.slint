@@ -441,8 +441,8 @@ export component PracticePage inherits Rectangle {
                             font-size: 18px;
                             hue: root.drum-on ? T.led-green : T.accent;
                             active: root.drum-on;
-                            inviting: root.engine;
-                            enabled: root.engine;
+                            inviting: true;
+                            enabled: true;
                             clicked => { root.drum-toggled(!root.drum-on); }
                         }
                         // the groove: one before, the list, one after
@@ -532,7 +532,7 @@ export component PracticePage inherits Rectangle {
                     if !root.engine: VerticalLayout {
                         alignment: center;
                         spacing: 10px;
-                        Print { text: "Drums, looper and tuner run on the PC engine"; horizontal-alignment: center; color: Ink.soft; font-weight: 400; font-size: 13px; letter-spacing: 0px; }
+                        Print { text: "Looper and tuner run on the PC engine (drums & metronome also run in AMP mode)"; horizontal-alignment: center; color: Ink.soft; font-weight: 400; font-size: 13px; letter-spacing: 0px; }
                         HorizontalLayout { alignment: center; EngineOff { request => { root.engine-request(); } } }
                     }
                 }
@@ -785,8 +785,8 @@ export component PracticePage inherits Rectangle {
                             text: root.drum-on ? "■  DRUMS" : "▶  DRUMS";
                             hue: root.drum-on ? T.led-green : T.accent;
                             active: root.drum-on;
-                            inviting: root.engine;
-                            enabled: root.engine;
+                            inviting: true;
+                            enabled: true;
                             clicked => { root.drum-toggled(!root.drum-on); }
                         }
                         VerticalLayout {

@@ -1,32 +1,60 @@
 package com.haze.katana
 
 import android.Manifest
+import android.app.Activity
 import android.app.NativeActivity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import androidx.core.content.FileProvider
+import java.io.File
+import java.util.concurrent.Executors
+
+internal object AndroidFileUtils {
+    fun sanitizeFileName(raw: String?): String {
+        val base = raw?.substringAfterLast('/')?.substringAfterLast('\\')?.trim().orEmpty()
+        val cleaned = base.replace(Regex("[^A-Za-z0-9._ -]"), "_")
+        return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "import.tsl" else cleaned
+    }
+
+    fun mimeTypeForFile(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+        "wav" -> "audio/wav"
+        "tsl", "haze", "nam", "json" -> "application/json"
+        else -> "application/octet-stream"
+    }
+}
 
 class MainActivity : NativeActivity() {
     companion object {
         private const val REQ_RECORD_AUDIO = 1001
+        private const val REQ_OPEN_DOCUMENT = 1002
+        private const val MAX_IMPORT_BYTES = 128L * 1024L * 1024L
 
         init {
             // NativeActivity dlopens libhaze.so without registering it with the app ClassLoader;
-            // load it via the JVM so KatanaMidiBridge external JNI callbacks resolve.
+            // load it via the JVM so external JNI callbacks resolve.
             System.loadLibrary("haze")
         }
 
         @JvmStatic
         external fun nativeOnAudioPermissionGranted()
+
+        @JvmStatic
+        external fun nativeOnFilePicked(kind: String, path: String)
     }
 
     private lateinit var midiBridge: KatanaMidiBridge
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var pendingImportKind: String = "preset"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Initialize before super.onCreate() so libhaze.so's android_main can call JNI immediately.
@@ -44,6 +72,7 @@ class MainActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        ioExecutor.shutdownNow()
         midiBridge.destroy()
         super.onDestroy()
     }
@@ -97,6 +126,103 @@ class MainActivity : NativeActivity() {
         ) {
             nativeOnAudioPermissionGranted()
         }
+    }
+
+    fun pickFileForImport(kind: String): Boolean = try {
+        pendingImportKind = kind
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        runOnUiThread {
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_OPEN_DOCUMENT)
+            } catch (_: Exception) {
+            }
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_OPEN_DOCUMENT || resultCode != Activity.RESULT_OK) {
+            return
+        }
+        val uri = data?.data ?: return
+        val kind = pendingImportKind
+        ioExecutor.execute {
+            copyPickedUriToCache(uri)?.let { file ->
+                nativeOnFilePicked(kind, file.absolutePath)
+            }
+        }
+    }
+
+    private fun copyPickedUriToCache(uri: Uri): File? {
+        return try {
+            val displayName = queryDisplayName(uri)
+            val safeName = AndroidFileUtils.sanitizeFileName(displayName)
+            val importDir = File(cacheDir, "import").apply { mkdirs() }
+            val dest = File(importDir, "${System.currentTimeMillis()}_$safeName")
+            contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > MAX_IMPORT_BYTES) {
+                            dest.delete()
+                            return null
+                        }
+                        output.write(buf, 0, n)
+                    }
+                }
+            } ?: return null
+            dest
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            val col = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (col >= 0 && c.moveToFirst()) {
+                return c.getString(col)
+            }
+        }
+        return uri.lastPathSegment
+    }
+
+    fun shareFile(path: String): Boolean = try {
+        val file = File(path)
+        if (!file.isFile) {
+            false
+        } else {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val mime = AndroidFileUtils.mimeTypeForFile(file.name)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(send, "Share ${file.name}")
+            runOnUiThread {
+                try {
+                    startActivity(chooser)
+                } catch (_: Exception) {
+                }
+            }
+            true
+        }
+    } catch (_: Exception) {
+        false
     }
 
     fun openUrl(url: String): Boolean = try {

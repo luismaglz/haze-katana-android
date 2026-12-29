@@ -15,6 +15,8 @@ export global T {
     in-out property <bool> effect-names: true;
     /// help line over the signal chain (drag feedback always shows)
     in-out property <bool> hints: true;
+    /// true when running on Android tablet/phone (touch copy, SAF file picker)
+    in-out property <bool> is-android: false;
     out property <bool> katana: skin == 1;
 
     // ---- surfaces: base < panel < raised, well is recessed

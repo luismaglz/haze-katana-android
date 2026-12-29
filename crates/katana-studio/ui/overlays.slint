@@ -122,6 +122,7 @@ export component SettingsDialog inherits Modal {
     property <int> section: initial-section;
     in property <int> ui-scale;
     in property <bool> gear-pedals;
+    in property <bool> katana-50;
     in property <string> audio-input;
     in property <string> audio-device;
     in property <int> audio-buffer;
@@ -144,6 +145,7 @@ export component SettingsDialog inherits Modal {
     callback hints-toggled(bool);
     callback ui-scale-picked(int);
     callback gear-pedals-picked(bool);
+    callback katana-50-picked(bool);
     callback audio-device-request(bool);
     callback audio-buffer-picked(int);
     callback audio-rate-picked(int);
@@ -210,6 +212,15 @@ export component SettingsDialog inherits Modal {
                             text: k;
                             active: (i == 0) == T.effect-names;
                             clicked => { effect-names-picked(i == 0); }
+                        }
+                    }
+                    if root.section == 0: PreferenceRow {
+                        label: "Katana channels";
+                        detail: "Katana 50 MkII uses 4 user slots (A1, A2, B1, B2) plus Panel.";
+                        for name[i] in ["50 MkII (4 ch)", "100 / Head (8 ch)"]: Pick {
+                            text: name;
+                            active: (i == 0) == root.katana-50;
+                            clicked => { root.katana-50-picked(i == 0); }
                         }
                     }
                     if root.section == 0: PreferenceRow {

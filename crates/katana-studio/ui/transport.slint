@@ -192,7 +192,7 @@ export component TransportBar inherits Rectangle {
             Slider { x: -6px; y: 17px; width: parent.width + 12px; value: Rec.pitch; minimum: -12; maximum: 12; home: 0; changed-to(v) => { Rec.set-pitch(round(v)); } }
         }
         Gap { }
-        Cell { BarKey { icon: "M9 4.5 L15 4.5 L18.5 19.5 L5.5 19.5 Z M12 15.5 L17.5 6.5"; tip: "Metronome"; lit: root.click; enabled: root.engine; clicked => { root.click-toggled(); } } }
+        Cell { BarKey { icon: "M9 4.5 L15 4.5 L18.5 19.5 L5.5 19.5 Z M12 15.5 L17.5 6.5"; tip: "Metronome"; lit: root.click; enabled: true; clicked => { root.click-toggled(); } } }
         if !root.tiny: Cell { BarKey { text: ["4/4", "3/4", "6/8"][root.time-sig]; tip: "Time signature"; clicked => { root.time-sig-picked(mod(root.time-sig + 1, 3)); } } }
         Rectangle {
             horizontal-stretch: 0;
@@ -223,7 +223,7 @@ export component TransportBar inherits Rectangle {
                     accept
                 }
             }
-            if bt.has-hover && !bt.pressed: Tip { text: "Drag or scroll"; x: 0px; y: -26px; }
+            if bt.has-hover && !bt.pressed: Tip { text: T.is-android ? "Drag to adjust" : "Drag or scroll"; x: 0px; y: -26px; }
         }
         Cell { BarKey { text: "TAP"; clicked => { root.tap(); } } }
         Rule { }
