@@ -5145,25 +5145,42 @@ impl App {
             }
         } else if ext == "nam" {
             let dst_dir = crate::irlib::nam_dir(self.lib.root());
-            let name = p
-                .file_name()
+            let stem = p
+                .file_stem()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "capture.nam".into());
-            // Strip leading timestamp prefix added by MainActivity cache copy (<ms>_<name>).
-            let clean_name = name
-                .split_once('_')
-                .filter(|(ts, _)| !ts.is_empty() && ts.chars().all(|c| c.is_ascii_digit()))
-                .map_or(name.as_str(), |(_, rest)| rest);
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "capture".into());
             let res = std::fs::create_dir_all(&dst_dir)
-                .and_then(|_| std::fs::copy(&p, dst_dir.join(clean_name)));
+                .and_then(|_| std::fs::read(&p))
+                .and_then(|bytes| {
+                    let mut dst = dst_dir.join(format!("{stem}.nam"));
+                    let mut n = 2usize;
+                    while dst.exists() && std::fs::read(&dst).ok().as_deref() != Some(&bytes[..]) {
+                        dst = dst_dir.join(format!("{stem} ({n}).nam"));
+                        n += 1;
+                    }
+                    if !dst.exists() {
+                        std::fs::write(&dst, &bytes)?;
+                    }
+                    Ok(dst)
+                });
             match res {
-                Ok(_) => self.toast(format!("Imported NAM capture: {clean_name}"), false),
+                Ok(dst) => {
+                    let shown = dst
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| format!("{stem}.nam"));
+                    self.toast(format!("Imported NAM capture: {shown}"), false);
+                }
                 Err(e) => self.toast(format!("NAM import failed: {e}"), true),
             }
         } else {
             self.import_path(path);
         }
         let _ = std::fs::remove_file(&p);
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
 }
 

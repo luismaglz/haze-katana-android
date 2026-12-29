@@ -166,8 +166,8 @@ class MainActivity : NativeActivity() {
         return try {
             val displayName = queryDisplayName(uri)
             val safeName = AndroidFileUtils.sanitizeFileName(displayName)
-            val importDir = File(cacheDir, "import").apply { mkdirs() }
-            val dest = File(importDir, "${System.currentTimeMillis()}_$safeName")
+            val importDir = File(File(cacheDir, "import"), System.nanoTime().toString()).apply { mkdirs() }
+            val dest = File(importDir, safeName)
             contentResolver.openInputStream(uri)?.use { input ->
                 dest.outputStream().use { output ->
                     val buf = ByteArray(16 * 1024)
