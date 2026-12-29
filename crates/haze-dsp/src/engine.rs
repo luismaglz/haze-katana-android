@@ -566,6 +566,15 @@ impl Engine {
     pub fn load(&self) -> f32 {
         f32::from_bits(self.meters.load.load(Ordering::Relaxed))
     }
+
+    /// Returns `false` if the underlying output stream has stopped (e.g. USB audio unplugged).
+    pub fn is_alive(&self) -> bool {
+        match &self._out {
+            OutStream::Cpal(_) => true,
+            #[cfg(target_os = "android")]
+            OutStream::Usb(u) => u.is_alive(),
+        }
+    }
 }
 
 impl Drop for Engine {

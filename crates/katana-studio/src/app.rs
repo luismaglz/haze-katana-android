@@ -2965,6 +2965,13 @@ impl App {
         let Some(e) = self.engine.as_mut() else {
             return;
         };
+        if !e.is_alive() {
+            self.dsp.set(haze_dsp::P::DrumOn, 0.0);
+            self.ui().set_drum_on(false);
+            self.stop_engine();
+            self.toast("USB audio disconnected", true);
+            return;
+        }
         e.collect_trash();
         let m = e.meters.clone();
         while let Ok(x) = e.tuner.pop() {

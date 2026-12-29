@@ -454,7 +454,14 @@ mod android_impl {
 
     pub(crate) struct UsbAudioStream {
         stop: Arc<AtomicBool>,
+        alive: Arc<AtomicBool>,
         thread: Option<JoinHandle<()>>,
+    }
+
+    impl UsbAudioStream {
+        pub(crate) fn is_alive(&self) -> bool {
+            self.alive.load(Ordering::Relaxed)
+        }
     }
 
     impl Drop for UsbAudioStream {
@@ -510,6 +517,9 @@ mod android_impl {
         let buffer_frames = (frames_per_urb * NUM_URBS) as u32;
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = stop.clone();
+        let alive = Arc::new(AtomicBool::new(true));
+        let alive_bg = alive.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
 
         let fd = usb.fd;
         let ep_out = usb.ep_out;
@@ -618,6 +628,7 @@ mod android_impl {
 
                 // Initial URB submission
                 let mut fatal = false;
+                let mut init_err: Option<String> = None;
                 for i in 0..NUM_URBS {
                     fill_urb(
                         &mut urbs[i],
@@ -634,12 +645,18 @@ mod android_impl {
                         libc::ioctl(fd, USBDEVFS_SUBMITURB, (&mut *urbs[i]) as *mut UsbDevFsUrb)
                     };
                     if rc < 0 {
+                        let err = std::io::Error::last_os_error();
                         meters.xruns.fetch_add(1, Ordering::Relaxed);
+                        init_err = Some(format!("USB audio URB submit failed: {err}"));
                         fatal = true;
                         break;
                     }
                     in_flight[i] = true;
                 }
+                let _ = ready_tx.send(match init_err {
+                    Some(e) => Err(e),
+                    None => Ok(()),
+                });
 
                 // Main reap & resubmit loop
                 while !fatal && !stop_bg.load(Ordering::Relaxed) {
@@ -744,6 +761,7 @@ mod android_impl {
                     }
                 }
 
+                alive_bg.store(false, Ordering::Relaxed);
                 close_usb_audio();
             })
             .map_err(|e| format!("spawn katana usb audio thread: {e}"))?;
@@ -751,9 +769,24 @@ mod android_impl {
         // Thread now owns closing the USB interface on exit.
         usb.armed = false;
 
+        match ready_rx.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                stop.store(true, Ordering::Relaxed);
+                let _ = handle.join();
+                return Err(e);
+            }
+            Err(_) => {
+                stop.store(true, Ordering::Relaxed);
+                let _ = handle.join();
+                return Err("USB audio thread exited before starting".to_string());
+            }
+        }
+
         Ok((
             UsbAudioStream {
                 stop,
+                alive,
                 thread: Some(handle),
             },
             OpenedStreamInfo {
