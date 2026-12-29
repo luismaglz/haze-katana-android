@@ -367,7 +367,7 @@ pub const TEMPLATES: &[Template] = &[
         pc: None,
         build: |r| {
             r.chain(2);
-            r.amp(CLEAN, true, [38, 52, 62, 56, 52, 52]);
+            r.amp(CLEAN, true, [38, 52, 62, 56, 52, 31]);
             r.booster("MUFF FUZZ", 65, 8, 60);
             r.on(Node::Fx, "COMP");
             r.on(Node::Mod, "CHORUS");
@@ -384,7 +384,7 @@ pub const TEMPLATES: &[Template] = &[
         hue: 0xE68A2E,
         pc: None,
         build: |r| {
-            r.amp(CLEAN, true, [46, 54, 66, 58, 52, 54]);
+            r.amp(CLEAN, true, [46, 54, 66, 58, 52, 35]);
             r.booster("T-SCREAM", 35, 15, 75);
             r.reverb("SPRING", 30, 32);
         },
@@ -479,7 +479,7 @@ pub const TEMPLATES: &[Template] = &[
         pc: None,
         build: |r| {
             r.chain(2);
-            r.amp(CLEAN, false, [24, 54, 64, 36, 35, 58]);
+            r.amp(CLEAN, false, [24, 54, 64, 36, 35, 88]);
             r.on(Node::Fx, "COMP");
             r.reverb("PLATE", 26, 26);
         },
@@ -505,7 +505,7 @@ pub const TEMPLATES: &[Template] = &[
         hue: 0x3B9AE1,
         pc: None,
         build: |r| {
-            r.amp(CLEAN, true, [38, 46, 56, 66, 62, 54]);
+            r.amp(CLEAN, true, [38, 46, 56, 66, 62, 42]);
             r.booster("BLUES DRIVE", 24, 8, 60);
             r.on(Node::Mod, "CHORUS");
             r.delay("DIGITAL", 360, 42, 44);
