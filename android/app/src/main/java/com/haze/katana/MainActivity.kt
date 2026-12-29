@@ -29,6 +29,9 @@ internal object AndroidFileUtils {
         "tsl", "haze", "nam", "json" -> "application/json"
         else -> "application/octet-stream"
     }
+
+    fun commonMimeType(names: List<String>): String =
+        names.map(::mimeTypeForFile).distinct().singleOrNull() ?: "*/*"
 }
 
 class MainActivity : NativeActivity() {
@@ -226,7 +229,7 @@ class MainActivity : NativeActivity() {
                 uris.add(FileProvider.getUriForFile(this, "$packageName.fileprovider", file))
             }
             val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                type = "*/*"
+                type = AndroidFileUtils.commonMimeType(files.map { it.name })
                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }

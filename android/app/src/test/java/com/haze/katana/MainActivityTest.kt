@@ -21,4 +21,16 @@ class MainActivityTest {
         assertEquals("application/json", AndroidFileUtils.mimeTypeForFile("amp.nam"))
         assertEquals("application/octet-stream", AndroidFileUtils.mimeTypeForFile("readme.bin"))
     }
+
+    @Test
+    fun commonMimeTypeUsesSharedTypeWhenAllMatch() {
+        assertEquals(
+            "application/json",
+            AndroidFileUtils.commonMimeType(listOf("Setlist.haze", "Setlist.tsl")),
+        )
+        assertEquals(
+            "*/*",
+            AndroidFileUtils.commonMimeType(listOf("Setlist.tsl", "loop.wav")),
+        )
+    }
 }
