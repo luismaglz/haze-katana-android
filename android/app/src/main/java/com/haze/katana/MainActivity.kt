@@ -200,19 +200,37 @@ class MainActivity : NativeActivity() {
         return uri.lastPathSegment
     }
 
-    fun shareFile(path: String): Boolean = try {
-        val file = File(path)
-        if (!file.isFile) {
+    fun shareFiles(paths: Array<String>): Boolean = try {
+        val files = paths.map { File(it) }.filter { it.isFile }
+        if (files.isEmpty()) {
             false
-        } else {
+        } else if (files.size == 1) {
+            val file = files[0]
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-            val mime = AndroidFileUtils.mimeTypeForFile(file.name)
             val send = Intent(Intent.ACTION_SEND).apply {
-                type = mime
+                type = AndroidFileUtils.mimeTypeForFile(file.name)
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val chooser = Intent.createChooser(send, "Share ${file.name}")
+            runOnUiThread {
+                try {
+                    startActivity(chooser)
+                } catch (_: Exception) {
+                }
+            }
+            true
+        } else {
+            val uris = ArrayList<Uri>(files.size)
+            for (file in files) {
+                uris.add(FileProvider.getUriForFile(this, "$packageName.fileprovider", file))
+            }
+            val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(send, "Share ${files.size} exported files")
             runOnUiThread {
                 try {
                     startActivity(chooser)

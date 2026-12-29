@@ -98,23 +98,36 @@ pub extern "system" fn Java_com_haze_katana_MainActivity_nativeOnFilePicked(
     crate::app::on_android_file_picked(kind, path);
 }
 
-pub fn share_file(path: &Path) -> bool {
-    let Some(path_str) = path.to_str() else {
+pub fn share_files(paths: &[PathBuf]) -> bool {
+    if paths.is_empty() {
         return false;
-    };
+    }
     with_activity(|env, activity| {
-        let jpath = env.new_string(path_str).ok()?;
+        let string_cls = env.find_class("java/lang/String").ok()?;
+        let arr = env
+            .new_object_array(paths.len() as i32, string_cls, JObject::null())
+            .ok()?;
+        for (i, path) in paths.iter().enumerate() {
+            let s = path.to_str()?;
+            let js = env.new_string(s).ok()?;
+            env.set_object_array_element(&arr, i as i32, js).ok()?;
+        }
+        let arr_obj: JObject<'_> = arr.into();
         env.call_method(
             activity,
-            "shareFile",
-            "(Ljava/lang/String;)Z",
-            &[JValue::Object(&jpath.into())],
+            "shareFiles",
+            "([Ljava/lang/String;)Z",
+            &[JValue::Object(&arr_obj)],
         )
         .ok()?
         .z()
         .ok()
     })
     .unwrap_or(false)
+}
+
+pub fn share_file(path: &Path) -> bool {
+    share_files(&[path.to_path_buf()])
 }
 
 pub fn open_browser(url: &str) -> bool {

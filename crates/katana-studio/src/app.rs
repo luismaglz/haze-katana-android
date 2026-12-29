@@ -5095,7 +5095,7 @@ impl App {
     fn export(&mut self, name: &str, ids: Vec<String>, formats: &[&str]) {
         let dir = export_dir();
         let mut saved = vec![];
-        let mut first_path: Option<PathBuf> = None;
+        let mut saved_paths: Vec<PathBuf> = vec![];
         for ext in formats {
             let path = dir.join(format!("{}.{ext}", safe_file_name(name)));
             let r = std::fs::create_dir_all(&dir).and_then(|_| {
@@ -5107,9 +5107,7 @@ impl App {
             });
             match r {
                 Ok(()) => {
-                    if first_path.is_none() {
-                        first_path = Some(path.clone());
-                    }
+                    saved_paths.push(path.clone());
                     saved.push(path.display().to_string());
                 }
                 Err(e) => {
@@ -5121,8 +5119,8 @@ impl App {
         }
         self.toast(format!("Saved {}", saved.join(" and ")), false);
         #[cfg(target_os = "android")]
-        if let Some(p) = first_path {
-            let _ = crate::android::share_file(&p);
+        if !saved_paths.is_empty() {
+            let _ = crate::android::share_files(&saved_paths);
         }
     }
 
