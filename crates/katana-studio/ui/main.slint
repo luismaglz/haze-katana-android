@@ -298,6 +298,7 @@ export component MainWindow inherits Window {
     in-out property <int> sort;
     in property <int> ui-scale: 100;
     in property <bool> gear-pedals;
+    in property <bool> katana-50;
 
     // --- amp connection
     in property <bool> connected;
@@ -417,6 +418,7 @@ export component MainWindow inherits Window {
     callback backup-amp();
     callback import-path(string);
     callback import-windows();
+    callback pick-file(string);
     callback mode-picked(bool);
     callback audio-buffer-picked(int);
     callback audio-device-request(bool);
@@ -503,6 +505,7 @@ export component MainWindow inherits Window {
     callback sort-picked(int);
     callback ui-scale-picked(int);
     callback gear-pedals-picked(bool);
+    callback katana-50-picked(bool);
     callback skin-picked(int);
     callback effect-names-picked(bool);
     callback hints-toggled(bool);
@@ -550,7 +553,9 @@ export component MainWindow inherits Window {
         ? nav-title + (tag != "" ? "  ·  " + tag : "") + (query != "" ? "  ·  “" + query + "”" : "") + "  ·  " + (tones.length == 1 ? "1 preset" : tones.length + " presets")
         : page == 6
         ? (practice-tab == 0 ? "D drums · Space looper · S stop / play · U undo · T tap · M metronome"
-            : practice-tab == 1 ? (drum-pattern >= 15 ? "click or drag: put the stroke · again or right button: take it away" : "click a step: a copy opens in a free U")
+            : practice-tab == 1 ? (drum-pattern >= 15
+                ? (T.is-android ? "tap or drag: add stroke · tap again: clear" : "click or drag: put the stroke · again or right button: take it away")
+                : (T.is-android ? "tap a step: a copy opens in a free U" : "click a step: a copy opens in a free U"))
             : practice-tab == 2 ? "double-click a fader: 0 dB" : !audio-running ? "settings are kept while the engine is off" : "")
         : "";
 
@@ -1439,8 +1444,8 @@ export component MainWindow inherits Window {
                     for sl[i] in slots: SlotChip {
                         horizontal-stretch: 1;
                         slot: sl;
-                        clicked => { select-slot(i); }
-                        pull => { pull-slot(i); }
+                        clicked => { select-slot(sl.index); }
+                        pull => { pull-slot(sl.index); }
                         push => { if has-selection { confirm-slot = i; } }
                     }
                 }
@@ -1785,7 +1790,7 @@ export component MainWindow inherits Window {
             name: ed-name;
             dismissed => { confirm-slot = -1; }
             confirmed => {
-                write-slot(confirm-slot);
+                write-slot(slots[confirm-slot].index);
                 confirm-slot = -1;
             }
         }
@@ -1851,6 +1856,7 @@ export component MainWindow inherits Window {
             dismissed => { show-settings = false; }
             ui-scale: root.ui-scale;
             gear-pedals: root.gear-pedals;
+            katana-50: root.katana-50;
             has-telemetry: has-telemetry;
             telemetry: telemetry;
             update-check: update-check;
@@ -1873,6 +1879,7 @@ export component MainWindow inherits Window {
             hints-toggled(v) => { hints-toggled(v); }
             ui-scale-picked(z) => { root.ui-scale-picked(z); }
             gear-pedals-picked(v) => { root.gear-pedals-picked(v); }
+            katana-50-picked(v) => { root.katana-50-picked(v); }
             audio-device-request(inp) => { audio-device-request(inp); }
             audio-buffer-picked(b) => { audio-buffer-picked(b); }
             audio-rate-picked(r) => { audio-rate-picked(r); }
@@ -1900,9 +1907,16 @@ export component MainWindow inherits Window {
 
         if show-loop-import: ImportDialog {
             title: "Import loop";
-            hint: "Path to a .wav file (any sample rate, mono or stereo, up to 60 s). It replaces the loop and starts playing.";
+            hint: T.is-android
+                ? "Pick a .wav file (any sample rate, mono or stereo, up to 60 s). It replaces the loop and starts playing."
+                : "Path to a .wav file (any sample rate, mono or stereo, up to 60 s). It replaces the loop and starts playing.";
             windows: false;
+            primary-label: "Browse audio file (.wav)";
             dismissed => { show-loop-import = false; }
+            import-windows => {
+                root.pick-file("loop");
+                show-loop-import = false;
+            }
             import-path(p) => {
                 root.loop-import(p);
                 show-loop-import = false;

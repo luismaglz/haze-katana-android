@@ -279,6 +279,14 @@ export component ChainStrip inherits Rectangle {
             property <length> py;
             /// 0 up, 1 pressed, 2 in the hand
             property <int> hold;
+            long-press := Timer {
+                interval: 550ms;
+                running: T.is-android && ta.hold == 1;
+                triggered => {
+                    ta.hold = 0;
+                    root.menu(s, ta.absolute-position.x + ta.px, ta.absolute-position.y + ta.py);
+                }
+            }
             enabled: !slot.plus;
             mouse-cursor: self.hold == 2 ? grabbing : s.movable ? grab : pointer;
             // the footswitch, or the lamp side of a rack unit

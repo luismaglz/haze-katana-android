@@ -93,6 +93,8 @@ struct UiCfg {
     hints: bool,
     /// input and output level of the PC engine, dB from where it starts
     gains: [f32; 2],
+    /// Katana 50 MkII 4-channel mode (Panel, A1, A2, B1, B2)
+    katana50: bool,
     /// favourites of the gear browser
     favs: std::collections::BTreeSet<String>,
 }
@@ -107,6 +109,7 @@ impl Default for UiCfg {
             gear_pedals: false,
             hints: true,
             gains: [0.0; 2],
+            katana50: cfg!(target_os = "android"),
             favs: Default::default(),
         }
     }
@@ -139,6 +142,7 @@ fn load_ui_cfg(root: &std::path::Path) -> UiCfg {
             Some(("pedals", v)) => c.gear_pedals = v == "gear",
             Some(("names", v)) => c.effect_names = v != "slot",
             Some(("hints", v)) => c.hints = v != "0",
+            Some(("katana50", v)) => c.katana50 = v != "0",
             Some((k @ ("in" | "out"), v)) => {
                 let i = (k == "out") as usize;
                 let v = v.parse().ok().filter(|v: &f32| v.is_finite());
@@ -155,13 +159,14 @@ fn load_ui_cfg(root: &std::path::Path) -> UiCfg {
 
 fn save_ui_cfg(root: &std::path::Path, c: &UiCfg) {
     let txt = format!(
-        "scale={}\nsort={}\nskin={}\nnames={}\nhints={}\npedals={}\nin={}\nout={}\n",
+        "scale={}\nsort={}\nskin={}\nnames={}\nhints={}\npedals={}\nkatana50={}\nin={}\nout={}\n",
         c.scale,
         c.sort,
         c.skin,
         if c.effect_names { "effect" } else { "slot" },
         c.hints as i32,
         if c.gear_pedals { "gear" } else { "standard" },
+        c.katana50 as i32,
         c.gains[0],
         c.gains[1]
     );
@@ -618,6 +623,7 @@ pub struct App {
     skin: i32,
     effect_names: bool,
     gear_pedals: bool,
+    katana50: bool,
     hints: bool,
     /// input and output level of the PC engine, dB from where it starts
     gains: [f32; 2],
@@ -919,6 +925,7 @@ impl App {
             skin: 0,
             effect_names: true,
             gear_pedals: false,
+            katana50: cfg!(target_os = "android"),
             hints: true,
             gains: [0.0; 2],
             os_scale: 1.0,
@@ -991,6 +998,7 @@ impl App {
         (a.ui_scale, a.sort, a.skin, a.effect_names, a.hints) =
             (cfg.scale, cfg.sort, cfg.skin, cfg.effect_names, cfg.hints);
         a.gear_pedals = cfg.gear_pedals;
+        a.katana50 = cfg.katana50;
         a.favs = cfg.favs;
         a.gains = cfg.gains;
         a.dsp.set(haze_dsp::P::InputGainDb, a.gains[0]);
@@ -998,11 +1006,13 @@ impl App {
         ui.set_in_gain(a.gains[0]);
         ui.set_out_gain(a.gains[1]);
         ui.set_gear_pedals(a.gear_pedals);
+        ui.set_katana_50(a.katana50);
         ui.set_ui_scale(a.ui_scale);
         ui.set_sort(a.sort);
         ui.global::<T>().set_skin(a.skin);
         ui.global::<T>().set_effect_names(a.effect_names);
         ui.global::<T>().set_hints(a.hints);
+        ui.global::<T>().set_is_android(cfg!(target_os = "android"));
         // Slint processes the native DPI event first. Reapply the user zoom on the
         // next event-loop turn after the backend has updated the native window.
         #[cfg(not(target_os = "android"))]
@@ -1826,6 +1836,7 @@ impl App {
             skin: self.skin,
             effect_names: self.effect_names,
             gear_pedals: self.gear_pedals,
+            katana50: self.katana50,
             hints: self.hints,
             gains: self.gains,
             favs: self.favs.clone(),
@@ -1851,8 +1862,29 @@ impl App {
         if on && self.pr.pattern != 0 {
             self.practice(|c| c.pattern = 0);
         }
-        self.dsp.set(haze_dsp::P::DrumOn, on as i32 as f32);
-        self.ui().set_drum_on(on);
+        self.set_drum_on(on);
+    }
+
+    fn set_drum_on(&mut self, on: bool) {
+        if on {
+            let no_dev = std::env::var_os("KATANA_NO_DEVICE").is_some();
+            if self.engine.is_none() && !no_dev {
+                self.start_practice_engine();
+            }
+            if self.engine.is_none() && !no_dev {
+                self.dsp.set(haze_dsp::P::DrumOn, 0.0);
+                self.ui().set_drum_on(false);
+                return;
+            }
+            self.dsp.set(haze_dsp::P::DrumOn, 1.0);
+            self.ui().set_drum_on(true);
+        } else {
+            self.dsp.set(haze_dsp::P::DrumOn, 0.0);
+            self.ui().set_drum_on(false);
+            if self.hw && self.engine.is_some() {
+                self.stop_engine();
+            }
+        }
     }
 
     /// Meters of the mixer on the stage.
@@ -2750,6 +2782,8 @@ impl App {
         ui.global::<T>().set_hw(hw);
         ui.set_hw_mode(hw);
         if hw {
+            self.dsp.set(haze_dsp::P::DrumOn, 0.0);
+            ui.set_drum_on(false);
             self.stop_engine();
         } else if std::env::var_os("KATANA_NO_DEVICE").is_none() {
             self.start_engine();
@@ -2864,6 +2898,40 @@ impl App {
                     });
             }
             Err(e) => self.toast(format!("Audio engine: {e}"), true),
+        }
+    }
+
+    /// Output-only audio engine for drums and metronome while staying in AMP mode
+    /// (live MIDI editing continues on the Katana while practice audio plays on the device output).
+    fn start_practice_engine(&mut self) {
+        self.stop_engine();
+        self.sync_dsp();
+        self.dsp.set(haze_dsp::P::Source, 0.0);
+        let mut cfg = self.audio_cfg.clone();
+        cfg.input = None;
+        match haze_dsp::Engine::start(self.dsp.clone(), &cfg) {
+            Ok(e) => {
+                let ui = self.ui();
+                ui.set_audio_host(s(&e.info.host));
+                ui.set_audio_device(s(dev_label(cfg.output.as_deref(), "System default")));
+                ui.set_audio_input(s("Off (AMP practice)"));
+                ui.set_audio_latency(e.info.latency_ms);
+                ui.set_audio_running(true);
+                self.engine = Some(e);
+                self.meter_timer
+                    .start(TimerMode::Repeated, Duration::from_millis(33), || {
+                        with_app(|a| a.meter_frame())
+                    });
+            }
+            Err(e) => self.toast(format!("Practice audio: {e}"), true),
+        }
+    }
+
+    fn restart_engine(&mut self) {
+        if self.hw {
+            self.start_practice_engine();
+        } else {
+            self.start_engine();
         }
     }
 
@@ -3133,7 +3201,13 @@ impl App {
             .map_err(|e| e.to_string())
             .and_then(|_| haze_dsp::write_wav(&path, fs, &buf[..frames * 2]));
         match r {
-            Ok(()) => self.toast(format!("Saved {}", path.display()), false),
+            Ok(()) => {
+                self.toast(format!("Saved {}", path.display()), false);
+                #[cfg(target_os = "android")]
+                {
+                    let _ = crate::android::share_file(&path);
+                }
+            }
             Err(e) => self.toast(format!("Export failed: {e}"), true),
         }
     }
@@ -4678,8 +4752,15 @@ impl App {
     // ------------------------------------------------------------------ amp strip
 
     fn refresh_slots(&self) {
-        let v: Vec<Slot> = (0..9)
-            .map(|i| Slot {
+        let indices: &[usize] = if self.katana50 {
+            &[0, 1, 2, 5, 6]
+        } else {
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8]
+        };
+        let v: Vec<Slot> = indices
+            .iter()
+            .map(|&i| Slot {
+                index: i as i32,
                 label: s(SLOT_LABELS[i]),
                 name: s(&self.slot_names[i]),
                 current: self.connected && self.cur_slot as usize == i,
@@ -5014,6 +5095,7 @@ impl App {
     fn export(&mut self, name: &str, ids: Vec<String>, formats: &[&str]) {
         let dir = export_dir();
         let mut saved = vec![];
+        let mut saved_paths: Vec<PathBuf> = vec![];
         for ext in formats {
             let path = dir.join(format!("{}.{ext}", safe_file_name(name)));
             let r = std::fs::create_dir_all(&dir).and_then(|_| {
@@ -5024,7 +5106,10 @@ impl App {
                 }
             });
             match r {
-                Ok(()) => saved.push(path.display().to_string()),
+                Ok(()) => {
+                    saved_paths.push(path.clone());
+                    saved.push(path.display().to_string());
+                }
                 Err(e) => {
                     let done = saved.iter().map(|p| format!(". Saved {p}"));
                     let done: String = done.collect();
@@ -5033,6 +5118,72 @@ impl App {
             }
         }
         self.toast(format!("Saved {}", saved.join(" and ")), false);
+        #[cfg(target_os = "android")]
+        if !saved_paths.is_empty() {
+            let _ = crate::android::share_files(&saved_paths);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn import_android_file(&mut self, kind: &str, path: &str) {
+        let p = PathBuf::from(path);
+        let ext = p
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if kind == "loop" {
+            self.loop_import(path);
+        } else if ext == "wav" {
+            match crate::irlib::import(self.lib.root(), &p) {
+                Ok(imported) => {
+                    let n = imported.len();
+                    self.toast(format!("Imported {n} IR file(s) into library"), false);
+                }
+                Err(e) => self.toast(format!("IR import failed: {e}"), true),
+            }
+        } else if ext == "nam" {
+            let dst_dir = crate::irlib::nam_dir(self.lib.root());
+            let stem = p
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "capture".into());
+            let orig_ext = p
+                .extension()
+                .map(|e| e.to_string_lossy().into_owned())
+                .filter(|e| !e.is_empty())
+                .unwrap_or_else(|| "nam".into());
+            let res = std::fs::create_dir_all(&dst_dir)
+                .and_then(|_| std::fs::read(&p))
+                .and_then(|bytes| {
+                    let mut dst = dst_dir.join(format!("{stem}.{orig_ext}"));
+                    let mut n = 2usize;
+                    while dst.exists() && std::fs::read(&dst).ok().as_deref() != Some(&bytes[..]) {
+                        dst = dst_dir.join(format!("{stem} ({n}).{orig_ext}"));
+                        n += 1;
+                    }
+                    if !dst.exists() {
+                        std::fs::write(&dst, &bytes)?;
+                    }
+                    Ok(dst)
+                });
+            match res {
+                Ok(dst) => {
+                    let shown = dst
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| format!("{stem}.{orig_ext}"));
+                    self.toast(format!("Imported NAM capture: {shown}"), false);
+                }
+                Err(e) => self.toast(format!("NAM import failed: {e}"), true),
+            }
+        } else {
+            self.import_path(path);
+        }
+        let _ = std::fs::remove_file(&p);
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
 }
 
@@ -5818,7 +5969,7 @@ fn bind(ui: &MainWindow) {
                     a.set_di(false);
                 }
                 if a.engine.is_some() {
-                    a.start_engine();
+                    a.restart_engine();
                 }
                 // interfaces have two inputs and the other one often holds a microphone:
                 // ask which one is the guitar (the picker closes after this callback)
@@ -5865,7 +6016,7 @@ fn bind(ui: &MainWindow) {
                     a.audio_cfg.channel.is_none() && !katana,
                 );
                 if a.engine.is_some() {
-                    a.start_engine();
+                    a.restart_engine();
                 }
             }
             Some(Popup::AudioOut(list)) => {
@@ -5873,7 +6024,7 @@ fn bind(ui: &MainWindow) {
                 save_audio_cfg(a.lib.root(), &a.audio_cfg);
                 a.ui().set_audio_device(s(dev_label(a.audio_cfg.output.as_deref(), "System default")));
                 if a.engine.is_some() {
-                    a.start_engine();
+                    a.restart_engine();
                 }
             }
             None => {}
@@ -5990,7 +6141,7 @@ fn bind(ui: &MainWindow) {
             save_audio_cfg(a.lib.root(), &a.audio_cfg);
             a.ui().set_audio_buffer(b);
             if a.engine.is_some() {
-                a.start_engine();
+                a.restart_engine();
             }
         })
     });
@@ -6000,7 +6151,7 @@ fn bind(ui: &MainWindow) {
             save_audio_cfg(a.lib.root(), &a.audio_cfg);
             a.ui().set_audio_rate(r);
             if a.engine.is_some() {
-                a.start_engine();
+                a.restart_engine();
             }
         })
     });
@@ -6032,12 +6183,7 @@ fn bind(ui: &MainWindow) {
     ui.on_click_toggled(|| with_app(|a| a.toggle_click()));
     ui.on_gain_set(|what, v| with_app(|a| a.set_gain((what == "out") as usize, v)));
     ui.on_gain_done(|| with_app(|a| a.save_ui()));
-    ui.on_drum_toggled(|on| {
-        with_app(|a| {
-            a.dsp.set(haze_dsp::P::DrumOn, on as i32 as f32);
-            a.ui().set_drum_on(on);
-        })
-    });
+    ui.on_drum_toggled(|on| with_app(|a| a.set_drum_on(on)));
     ui.on_drum_pattern_picked(|i| {
         with_app(|a| a.practice(|c| c.pattern = i.clamp(0, haze_dsp::practice::USER as i32 - 1)))
     });
@@ -6289,9 +6435,17 @@ fn bind(ui: &MainWindow) {
     ui.on_tone_step(|d| {
         with_app(|a| {
             if a.ui().get_hw_mode() && a.amp_model.is_some() && a.ui().get_arrows_amp() {
-                let n = 9i32;
-                let cur = a.cur_slot as i32;
-                let next = (cur + d).rem_euclid(n) as u8;
+                let slots: &[u8] = if a.katana50 {
+                    &[0, 1, 2, 5, 6]
+                } else {
+                    &[0, 1, 2, 3, 4, 5, 6, 7, 8]
+                };
+                let n = slots.len() as i32;
+                let pos = slots
+                    .iter()
+                    .position(|&s| s == a.cur_slot)
+                    .map_or(if d > 0 { -1 } else { n }, |i| i as i32);
+                let next = slots[(pos + d).rem_euclid(n) as usize];
                 a.dev.send(Cmd::SelectSlot(next));
                 return;
             }
@@ -6484,6 +6638,14 @@ fn bind(ui: &MainWindow) {
             a.refresh_rig();
         })
     });
+    ui.on_katana_50_picked(|v| {
+        with_app(|a| {
+            a.katana50 = v;
+            a.ui().set_katana_50(v);
+            a.save_ui();
+            a.refresh_slots();
+        })
+    });
     ui.on_effect_names_picked(|v| {
         with_app(|a| {
             a.effect_names = v;
@@ -6642,14 +6804,19 @@ fn bind(ui: &MainWindow) {
                 a.toast("Connect an amp first", true);
                 return;
             };
-            let ids: Vec<String> = a.visible.iter().take(8).cloned().collect();
+            let target_slots: &[u8] = if a.katana50 {
+                &[1, 2, 5, 6]
+            } else {
+                &[1, 2, 3, 4, 5, 6, 7, 8]
+            };
+            let ids: Vec<String> = a.visible.iter().take(target_slots.len()).cloned().collect();
             if ids.is_empty() {
                 return;
             }
             // Back up current amp channels before overwriting
             a.dev.send(Cmd::ReadAllSlots);
             let mut written = 0usize;
-            for (i, id) in ids.iter().enumerate() {
+            for (&slot, id) in target_slots.iter().zip(&ids) {
                 let Some(tone) = a.lib.tones.iter().find(|t| &t.id == id) else {
                     continue;
                 };
@@ -6662,7 +6829,6 @@ fn bind(ui: &MainWindow) {
                 } else {
                     continue;
                 };
-                let slot = (i + 1) as u8;
                 a.dev.send(Cmd::WriteSlot {
                     slot,
                     patch: Box::new(patch),
@@ -6671,9 +6837,10 @@ fn bind(ui: &MainWindow) {
             }
             a.dev.send(Cmd::ReadAllSlots);
             if written > 0 {
+                let range = if a.katana50 { "A1–B2" } else { "A1–B4" };
                 a.toast(
                     &format!(
-                        "Loaded {written} preset{} to amp channels A1–B4",
+                        "Loaded {written} preset{} to amp channels {range}",
                         if written == 1 { "" } else { "s" }
                     ),
                     false,
@@ -6709,7 +6876,25 @@ fn bind(ui: &MainWindow) {
         })
     });
     ui.on_loop_import(|p| with_app(|a| a.loop_import(&p)));
+    ui.on_pick_file(|kind| {
+        #[cfg(target_os = "android")]
+        {
+            if !crate::android::pick_file(&kind) {
+                with_app(|a| a.toast("Could not open Android file picker", true));
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = kind;
+    });
     ui.on_import_windows(|| {
+        #[cfg(target_os = "android")]
+        {
+            if !crate::android::pick_file("preset") {
+                with_app(|a| a.toast("Could not open Android file picker", true));
+            }
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
         with_app(|a| {
             let dirs = find_bts_dirs();
             if dirs.is_empty() {
@@ -6819,10 +7004,17 @@ pub fn start_telemetry() {
 pub(crate) fn on_audio_permission_granted() {
     let _ = slint::invoke_from_event_loop(|| {
         with_app(|a| {
-            if a.audio_cfg.input.is_some() {
+            if !a.hw && a.audio_cfg.input.is_some() {
                 a.start_engine();
             }
         });
+    });
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn on_android_file_picked(kind: String, path: String) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with_app(|a| a.import_android_file(&kind, &path));
     });
 }
 

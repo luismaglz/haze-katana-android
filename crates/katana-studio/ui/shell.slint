@@ -206,7 +206,9 @@ export component TopBar inherits Rectangle {
                 left-c: T.amber;
                 right-c: T.cyan;
                 left-tip: "Amp: edit the Katana over USB, every change plays on the amp";
-                right-tip: "PC engine: play through this computer with the built-in amp, cab and effects";
+                right-tip: T.is-android
+                    ? "PC engine: play through this tablet with the built-in amp, cab and effects"
+                    : "PC engine: play through this computer with the built-in amp, cab and effects";
                 right: !root.hw-mode;
                 picked(r) => { root.mode-picked(!r); }
             }

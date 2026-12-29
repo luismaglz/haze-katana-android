@@ -40,6 +40,7 @@ pub fn render(
             .iter()
             .enumerate()
             .map(|(i, l)| crate::Slot {
+                index: i as i32,
                 label: (*l).into(),
                 name: format!("Channel {l}").into(),
                 current: i == 0,

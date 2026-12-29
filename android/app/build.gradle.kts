@@ -11,8 +11,8 @@ android {
         applicationId = "com.haze.katana"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.7.0-android.1"
+        versionCode = 2
+        versionName = "0.7.0-android.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -67,5 +67,6 @@ android {
 }
 
 dependencies {
+    implementation("androidx.core:core:1.13.1")
     testImplementation("junit:junit:4.13.2")
 }
