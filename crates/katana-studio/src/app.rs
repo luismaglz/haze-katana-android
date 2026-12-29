@@ -6432,9 +6432,17 @@ fn bind(ui: &MainWindow) {
     ui.on_tone_step(|d| {
         with_app(|a| {
             if a.ui().get_hw_mode() && a.amp_model.is_some() && a.ui().get_arrows_amp() {
-                let n = 9i32;
-                let cur = a.cur_slot as i32;
-                let next = (cur + d).rem_euclid(n) as u8;
+                let slots: &[u8] = if a.katana50 {
+                    &[0, 1, 2, 5, 6]
+                } else {
+                    &[0, 1, 2, 3, 4, 5, 6, 7, 8]
+                };
+                let n = slots.len() as i32;
+                let pos = slots
+                    .iter()
+                    .position(|&s| s == a.cur_slot)
+                    .map_or(if d > 0 { -1 } else { n }, |i| i as i32);
+                let next = slots[(pos + d).rem_euclid(n) as usize];
                 a.dev.send(Cmd::SelectSlot(next));
                 return;
             }
