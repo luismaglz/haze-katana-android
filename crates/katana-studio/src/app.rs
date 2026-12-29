@@ -1859,10 +1859,11 @@ impl App {
 
     fn set_drum_on(&mut self, on: bool) {
         if on {
-            if self.engine.is_none() && std::env::var_os("KATANA_NO_DEVICE").is_none() {
+            let no_dev = std::env::var_os("KATANA_NO_DEVICE").is_some();
+            if self.engine.is_none() && !no_dev {
                 self.start_practice_engine();
             }
-            if self.engine.is_none() {
+            if self.engine.is_none() && !no_dev {
                 self.dsp.set(haze_dsp::P::DrumOn, 0.0);
                 self.ui().set_drum_on(false);
                 return;
